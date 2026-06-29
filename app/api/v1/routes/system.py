@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.repository.connection import DB
+from app.db import DB
 
 router = APIRouter(prefix="/system", tags=["system"])
 

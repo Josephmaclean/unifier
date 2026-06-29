@@ -1,0 +1,8 @@
+name: "unifier"
+healthcheck:
+  endpoint: "http://www.myapp.unifier.com"
+repository:
+  codebase:
+    url: http://github.com/myapp
+  infrastructure:
+    url: http://github.com/myapp_tf
