@@ -76,11 +76,15 @@ def test_blast_radius_uses_incoming_pattern() -> None:
     graph = _make_graph([])
     get_blast_radius(graph, "Table", "orders")
     cypher = graph.query.call_args.args[0]
-    assert ")-[r*" in cypher and "->(n:Table" in cypher
+    assert "relationships(path)" in cypher and "->(n:Table" in cypher
 
 
 def test_dependencies_uses_outgoing_pattern() -> None:
     graph = _make_graph([])
     get_dependencies(graph, "Service", "my-svc")
     cypher = graph.query.call_args.args[0]
-    assert "(n:Service" in cypher and ")-[r*" in cypher and "->(dependency)" in cypher
+    assert (
+        "(n:Service" in cypher
+        and "relationships(path)" in cypher
+        and "->(dependency)" in cypher
+    )

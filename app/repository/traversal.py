@@ -55,10 +55,10 @@ def get_blast_radius(
     """Traverse incoming edges up to *depth* hops — what depends on this node?"""
     id_prop = _IDENTIFIER_PROPS.get(node_type, "name")
     cypher = f"""
-MATCH path = (dependent)-[r*1..{depth}]->(n:{node_type} {{{id_prop}: $identifier}})
-WHERE ALL(rel IN r WHERE rel.confidence >= $threshold)
-RETURN dependent, r, labels(dependent) AS dep_labels,
-       [rel IN r | {{
+MATCH path = (dependent)-[*1..{depth}]->(n:{node_type} {{{id_prop}: $identifier}})
+WHERE ALL(rel IN relationships(path) WHERE rel.confidence >= $threshold)
+RETURN dependent, relationships(path) AS rels, labels(dependent) AS dep_labels,
+       [rel IN relationships(path) | {{
            type: type(rel),
            source: rel.source,
            confidence: rel.confidence,
@@ -80,10 +80,10 @@ def get_dependencies(
     """Traverse outgoing edges up to *depth* hops — what does this node depend on?"""
     id_prop = _IDENTIFIER_PROPS.get(node_type, "name")
     cypher = f"""
-MATCH path = (n:{node_type} {{{id_prop}: $identifier}})-[r*1..{depth}]->(dependency)
-WHERE ALL(rel IN r WHERE rel.confidence >= $threshold)
-RETURN dependency, r, labels(dependency) AS dep_labels,
-       [rel IN r | {{
+MATCH path = (n:{node_type} {{{id_prop}: $identifier}})-[*1..{depth}]->(dependency)
+WHERE ALL(rel IN relationships(path) WHERE rel.confidence >= $threshold)
+RETURN dependency, relationships(path) AS rels, labels(dependency) AS dep_labels,
+       [rel IN relationships(path) | {{
            type: type(rel),
            source: rel.source,
            confidence: rel.confidence,
