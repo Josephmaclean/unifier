@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ReactFlow,
   Background,
@@ -43,17 +43,78 @@ const NODE_DEPTH: Record<string, number> = {
   Column: 3, Vulnerability: 2,
 };
 
-function nodeStyle(type: string, isRoot = false): React.CSSProperties {
-  return {
+type HighlightState = "selected" | "neighbor" | "dimmed" | "normal";
+
+function nodeStyle(
+  type: string,
+  isRoot = false,
+  highlight: HighlightState = "normal",
+): React.CSSProperties {
+  const base: React.CSSProperties = {
     background: nodeColor(type),
     color: "#000",
-    border: isRoot ? "2px solid var(--border)" : "1px solid var(--border)",
     borderRadius: 8,
     padding: isRoot ? "8px 12px" : "6px 10px",
     fontSize: 11,
     whiteSpace: "pre-line" as const,
     minWidth: isRoot ? 100 : 80,
     fontWeight: isRoot ? 700 : 400,
+    transition: "opacity 0.2s ease, box-shadow 0.2s ease, border 0.2s ease",
+  };
+
+  if (highlight === "selected") {
+    return {
+      ...base,
+      border: "2px solid #38bdf8",
+      boxShadow: "0 0 0 3px rgba(56,189,248,0.35), 0 0 16px rgba(56,189,248,0.5)",
+      opacity: 1,
+      zIndex: 10,
+    };
+  }
+  if (highlight === "neighbor") {
+    return {
+      ...base,
+      border: "2px solid rgba(148,163,184,0.9)",
+      boxShadow: "0 0 0 1px rgba(148,163,184,0.3)",
+      opacity: 1,
+    };
+  }
+  if (highlight === "dimmed") {
+    return {
+      ...base,
+      border: isRoot ? "2px solid var(--border)" : "1px solid var(--border)",
+      opacity: 0.15,
+    };
+  }
+  return {
+    ...base,
+    border: isRoot ? "2px solid var(--border)" : "1px solid var(--border)",
+    opacity: 1,
+  };
+}
+
+function edgeStyle(
+  confidence: number,
+  highlight: "active" | "dimmed" | "normal",
+): React.CSSProperties {
+  if (highlight === "active") {
+    return {
+      stroke: "#38bdf8",
+      strokeWidth: Math.max(2, Math.round(confidence * 4)),
+      opacity: 1,
+    };
+  }
+  if (highlight === "dimmed") {
+    return {
+      stroke: `rgba(255,255,255,${0.05 + confidence * 0.1})`,
+      strokeWidth: 1,
+      opacity: 0.15,
+    };
+  }
+  return {
+    stroke: `rgba(255,255,255,${0.15 + confidence * 0.5})`,
+    strokeWidth: Math.max(1, Math.round(confidence * 3)),
+    opacity: 1,
   };
 }
 
@@ -95,10 +156,8 @@ function buildTraversalGraph(
         source: queryNodeId,
         target: nid,
         label: lastEdge.edge_type,
-        style: {
-          stroke: `rgba(255,255,255,${0.15 + lastEdge.confidence * 0.5})`,
-          strokeWidth: Math.max(1, Math.round(lastEdge.confidence * 3)),
-        },
+        data: { confidence: lastEdge.confidence },
+        style: edgeStyle(lastEdge.confidence, "normal"),
         labelStyle: { fill: "var(--muted)", fontSize: 9 },
         labelBgStyle: { fill: "var(--surface)" },
       });
@@ -137,10 +196,8 @@ function buildProjectGraph(pg: ProjectGraphResult): { nodes: Node[]; edges: Edge
     source: e.source_id,
     target: e.target_id,
     label: e.edge_type,
-    style: {
-      stroke: `rgba(255,255,255,${0.15 + e.confidence * 0.5})`,
-      strokeWidth: Math.max(1, Math.round(e.confidence * 3)),
-    },
+    data: { confidence: e.confidence },
+    style: edgeStyle(e.confidence, "normal"),
     labelStyle: { fill: "var(--muted)", fontSize: 9 },
     labelBgStyle: { fill: "var(--surface)" },
   }));
@@ -188,7 +245,9 @@ export function GraphCanvas({
 }: Props) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
+  // Rebuild graph when data or layout changes; clear selection
   useEffect(() => {
     let n: Node[] = [];
     let e: Edge[] = [];
@@ -206,10 +265,66 @@ export function GraphCanvas({
 
     setNodes(n);
     setEdges(e);
+    setSelectedId(null);
   }, [result, projectGraph, layout, setNodes, setEdges]);
+
+  // Apply Kiali-style highlight whenever selection changes
+  useEffect(() => {
+    if (selectedId === null) {
+      // Restore all nodes and edges to normal
+      setNodes((ns) =>
+        ns.map((n) => {
+          const type = (n.data.label as string).split("\n")[0] ?? "Unknown";
+          const isRoot = !n.data.traversalNode && !n.data.graphNode;
+          return { ...n, style: nodeStyle(type, isRoot, "normal") };
+        }),
+      );
+      setEdges((es) =>
+        es.map((e) => {
+          const conf = (e.data?.confidence as number | undefined) ?? 1.0;
+          return { ...e, style: edgeStyle(conf, "normal") };
+        }),
+      );
+      return;
+    }
+
+    // Compute neighbor node IDs and connected edge IDs
+    const neighborIds = new Set<string>();
+    const connectedEdgeIds = new Set<string>();
+    setEdges((es) => {
+      es.forEach((e) => {
+        if (e.source === selectedId || e.target === selectedId) {
+          connectedEdgeIds.add(e.id);
+          neighborIds.add(e.source === selectedId ? e.target : e.source);
+        }
+      });
+      return es.map((e) => {
+        const conf = (e.data?.confidence as number | undefined) ?? 1.0;
+        const h = connectedEdgeIds.has(e.id) ? "active" : "dimmed";
+        return {
+          ...e,
+          style: edgeStyle(conf, h),
+          animated: connectedEdgeIds.has(e.id),
+        };
+      });
+    });
+
+    setNodes((ns) =>
+      ns.map((n) => {
+        const type = (n.data.label as string).split("\n")[0] ?? "Unknown";
+        const isRoot = !n.data.traversalNode && !n.data.graphNode;
+        let h: HighlightState = "dimmed";
+        if (n.id === selectedId) h = "selected";
+        else if (neighborIds.has(n.id)) h = "neighbor";
+        return { ...n, style: nodeStyle(type, isRoot, h) };
+      }),
+    );
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId]);
 
   const onNodeClick: NodeMouseHandler<Node> = useCallback(
     (_, node) => {
+      setSelectedId((prev) => (prev === node.id ? null : node.id));
       const tn = node.data.traversalNode as TraversalNode | undefined;
       if (tn) { onNodeSelect(tn); return; }
       const gn = node.data.graphNode as GraphNode | undefined;
@@ -226,6 +341,11 @@ export function GraphCanvas({
     },
     [onNodeSelect],
   );
+
+  const onPaneClick = useCallback(() => {
+    setSelectedId(null);
+    onNodeSelect(null);
+  }, [onNodeSelect]);
 
   const totalNodes = projectGraph?.node_count ?? result?.total_nodes_traversed;
   const belowThreshold = result?.edges_below_threshold ?? 0;
@@ -262,6 +382,7 @@ export function GraphCanvas({
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeClick={onNodeClick}
+        onPaneClick={onPaneClick}
         fitView
         colorMode="dark"
         minZoom={0.1}
