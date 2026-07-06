@@ -93,7 +93,7 @@ def test_index_populates_service(tmp_path: Path) -> None:
     # Files, classes, functions, and the service itself were persisted via ORM
     saved_args = [call.args[0] for call in mock_repo.save.call_args_list]
     saved_types = {type(e).__name__ for e in saved_args}
-    assert "FileNode" in saved_types
+    assert "ModuleNode" in saved_types
     assert "ClassNode" in saved_types
     assert "FunctionNode" in saved_types
     assert "ServiceNode" in saved_types

@@ -1,0 +1,32 @@
+{
+  "values": {
+    "root_module": {
+      "resources": [
+        {
+          "mode": "managed",
+          "type": "aws_s3_bucket",
+          "name": "uploads",
+          "values": {
+            "bucket": "my-uploads-bucket",
+            "arn": "arn:aws:s3:::my-uploads-bucket"
+          }
+        },
+        {
+          "mode": "managed",
+          "type": "aws_sqs_queue",
+          "name": "events",
+          "values": {
+            "name": "unmatched-queue",
+            "url": "https://sqs.us-east-1.amazonaws.com/123/unmatched-queue"
+          }
+        },
+        {
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "assume",
+          "values": {}
+        }
+      ]
+    }
+  }
+}

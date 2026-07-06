@@ -8,10 +8,11 @@ from app.models.class_node import ClassNode
 from app.models.function import FunctionNode
 
 
-@node("File")
-class FileNode:
+@node("Module")
+class ModuleNode:
     id: int | None = None
-    path: str = indexed()
+    name: str = indexed()
+    file_path: str = indexed()
     language: str
     classes: List[ClassNode] = relationship("DEFINES_CLASS", direction="OUTGOING")
     functions: List[FunctionNode] = relationship(

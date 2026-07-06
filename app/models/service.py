@@ -2,7 +2,7 @@ from typing import List
 
 from falkordb_orm import indexed, node, relationship
 
-from app.models.file_node import FileNode
+from app.models.module_node import ModuleNode
 
 
 @node("Service")
@@ -12,4 +12,4 @@ class ServiceNode:
     name: str = indexed()
     language: str
     healthcheck: str | None = None
-    files: List[FileNode] = relationship("HAS_FILE", direction="OUTGOING")
+    files: List[ModuleNode] = relationship("HAS_FILE", direction="OUTGOING")

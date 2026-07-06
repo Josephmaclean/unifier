@@ -1,303 +1,418 @@
-# Unifier — Build Spec
+# Unifier — MVP Specification
 
-## What We're Building
+## What This Is
 
-A dependency graph for AI coding agents. One repo is parsed end-to-end — code structure, database schema, infrastructure resources, third-party libraries, and live runtime traffic — all land in FalkorDB. Every edge carries a source and confidence score so nothing is invented. An MCP server exposes two tools so an agent can ask "what really depends on this?" before touching anything.
+A cross-layer dependency graph for AI coding agents, exposed as an MCP server. An agent asks "what depends on this node?" and gets an evidenced subgraph spanning code, database, third-party libraries, and live runtime — not just the one repo it has open.
 
-**MVP loop:** code → resources → DB → runtime → agent query
+Built in Python. Graph stored in FalkorDB (Cypher). One repo to start.
+
+---
+
+## Architecture Overview
+
+```
+catalog.yaml (human-declared ground truth)
+       │
+       ▼
+┌──────────────────────────────────────────────┐
+│              Ingestion Layer                  │
+│                                              │
+│  ┌───────────┐ ┌──────────┐ ┌─────────────┐ │
+│  │ Code      │ │ Lockfile │ │ DB Schema   │ │
+│  │ Parser    │ │ Parser   │ │ Introspector│ │
+│  │(TreeSitter)│ │          │ │             │ │
+│  └─────┬─────┘ └────┬─────┘ └──────┬──────┘ │
+│        │             │              │        │
+│  ┌─────┴─────┐ ┌────┴──────┐ ┌─────┴──────┐ │
+│  │ IaC       │ │ Vuln      │ │ Runtime    │ │
+│  │ Parser    │ │ Scanner   │ │ Adapter    │ │
+│  │(Terraform)│ │(OSV/Depbot)│ │(OTel/Mesh)│ │
+│  └─────┬─────┘ └────┬──────┘ └─────┬──────┘ │
+│        │             │              │        │
+│        ▼             ▼              ▼        │
+│  ┌──────────────────────────────────────┐    │
+│  │        Entity Resolver               │    │
+│  │  (deterministic keys first → LLM)    │    │
+│  └──────────────┬───────────────────────┘    │
+└─────────────────┼────────────────────────────┘
+                  ▼
+          ┌──────────────┐
+          │   FalkorDB   │
+          │  (Cypher)    │
+          └──────┬───────┘
+                 ▼
+          ┌──────────────┐
+          │ UI (Reactjs) │
+          │              │
+          └──────────────┘
+```
 
 ---
 
 ## Graph Schema
 
-### Node types
+### Node Types
 
-| Label | Key fields |
-|---|---|
-| `Service` | `id`, `name`, `team`, `tier`, `language`, `healthcheck` |
-| `Function` | `id`, `name`, `file`, `line_start`, `line_end`, `signature` |
-| `Class` | `id`, `name`, `file`, `line_start` |
-| `Resource` | `id`, `name`, `type` (postgres/s3/sqs/kafka/…), `identifier` |
-| `Table` | `id`, `name`, `schema`, `resource_id` |
-| `Library` | `id`, `name`, `version`, `ecosystem` (npm/pypi/go/…) |
+| Node         | Key Properties                                          | Source             |
+|--------------|---------------------------------------------------------|--------------------|
+| Service      | name, team, tier, language, healthcheck_url              | catalog.yaml       |
+| Function     | name, file_path, line_start, line_end, signature         | Tree-sitter        |
+| Class        | name, file_path, line_start, line_end                    | Tree-sitter        |
+| Module       | name, file_path                                          | Tree-sitter        |
+| Library      | name, version, ecosystem (pip/npm/cargo/etc)             | Lockfile parser    |
+| Resource     | identifier, type (s3/sqs/kafka/redis/cdn), arn_or_url    | catalog.yaml + IaC |
+| Table        | name, schema, database_identifier                        | DB introspection   |
+| Column       | name, data_type, nullable, table_name                    | DB introspection   |
+| TerraformRes | resource_type, resource_name, module_path                | IaC parser         |
+| Vulnerability| cve_id, severity, fixed_version, published_date          | OSV/Dependabot     |
 
-### Edge types
+### Edge Types
 
-| Type | From → To | Extra fields |
-|---|---|---|
-| `calls` | Function → Function | `source`, `confidence`, `file`, `line` |
-| `uses` | Function/Service → Resource/Table | `source`, `confidence`, `call_site` |
-| `queries` | Function → Table | `source`, `confidence`, `query_type` (select/insert/…) |
-| `provisions` | Service → Resource | `source` (terraform/pulumi/catalog), `confidence` |
-| `depends_on` | Service → Library | `source`, `version_constraint` |
-| `contains` | Service → Function/Class | structural, confidence 1.0 |
-| `member_of` | Function → Class | structural, confidence 1.0 |
+| Edge           | From → To              | Source          | Meaning                                       |
+|----------------|------------------------|-----------------|-----------------------------------------------|
+| calls          | Function → Function    | Tree-sitter     | Static call graph                             |
+| imports        | Module → Module        | Tree-sitter     | Import/require                                |
+| contains       | Class → Function       | Tree-sitter     | Method belongs to class                       |
+| defined_in     | Function → Module      | Tree-sitter     | Function lives in this file                   |
+| depends_on     | Service → Library      | Lockfile        | Direct or transitive dependency               |
+| queries        | Function → Table       | Static analysis | Function contains SQL/ORM call hitting table  |
+| uses           | Service → Resource     | Static analysis | Code makes SDK call to this resource          |
+| provisions     | TerraformRes → Resource| IaC parser      | IaC creates this resource (≠ uses)            |
+| owns           | Service → Table        | catalog.yaml    | Declared ownership                            |
+| owns           | Service → Resource     | catalog.yaml    | Declared ownership                            |
+| has_column     | Table → Column         | DB introspection| Schema structure                              |
+| foreign_key    | Column → Column        | DB introspection| FK relationship                               |
+| invokes        | Service → Service      | Runtime adapter | Observed service-to-service call              |
+| affects        | Vulnerability → Library| Vuln scanner    | CVE applies to this library version           |
 
-All edges carry: `source` (catalog/tree-sitter/lockfile/terraform/otel/llm), `confidence` (0.0–1.0), `created_at`, `last_seen_at`.
+### Edge Metadata (on every edge)
+
+```
+source: declared | iac | static | runtime | scanner
+confidence: float 0-1
+evidence: string (what produced this edge)
+timestamp: datetime (when last confirmed)
+```
 
 ---
 
-## Components
+## Features
 
-### 1. Catalog (`app/catalog/`)
-Parse and validate `catalog.yaml` — the single entry point for onboarding a service.
+### 1. Catalog Parser
 
-**Schema (pydantic):**
+**Input:** `catalog.yaml` at repo root.
+
+**Schema:**
+
 ```yaml
-name: payments-api
-team: payments
-language: python
-healthcheck: https://payments.internal/health
-repositories:
-   - url: github.com/acme/payments-api
-     type: application
-   - url: github.com/acme/infra 
-     type: infrastructure
-runtime:
-  adapter: otel                           # otel | mesh | ebpf | none
-  endpoint: http://otel-collector:4317
+name: "unifier"
+team: "platform-eng"
+tier: "critical"
+language: "python"
+
+healthcheck:
+  endpoint: "https://www.myapp.unifier.com"
+
+repository:
+  codebase:
+    url: https://github.com/myapp
+  infrastructure:                       # optional
+    url: https://github.com/myapp_tf
+
+runtime:                                # optional for MVP
+  kubernetes:
+    namespace: "myapp-prod"
+    deployment: "unifier"
+
 resources:
   - type: postgres
-    name: payments-db
-    identifiers: [payments_db, paymentsdb]
+    identifier: "unifier-primary"
+    owns: ["orders", "order_items"]
   - type: s3
-    name: receipts-bucket
-    identifiers: [acme-receipts, receipts]
+    identifier: "unifier-uploads"
+    owns: ["raw/", "processed/"]
   - type: sqs
-    name: payment-events
-    identifiers: [payment-events-queue]
+    identifier: "unifier-events-queue"
+  - type: kafka
+    identifier: "order-events"
+    owns: ["order.created", "order.shipped"]
+
+identifiers:
+  tags:
+    k8s-label: "app=unifier"
+    aws-tag: "Service=unifier"
 ```
 
-**Responsibilities:**
-- Load + validate against pydantic schema
-- Produce a `Service` node + `Resource` nodes in FalkorDB
-- Determine which downstream ingestion steps to run (infra only if `repository.infrastructure` is set)
+**Behaviour:**
+- Validate schema on load, fail loudly on missing required fields (name, team, language, repository.codebase)
+- Create Service node + Resource nodes + declared `owns` edges
+- Every edge created tagged `source: declared, confidence: 1.0`
 
 ---
 
-### 2. Code Graph (`app/ingestion/code/`)
-Parse source code → function/class/call graph → candidate resource-call edges.
+### 2. Code Graph (Tree-sitter)
 
-**Steps:**
-1. Walk repo files by language → tree-sitter parse → `Function`, `Class` nodes + `contains`/`member_of` edges
-2. Build call graph from AST → `calls` edges (confidence 0.9, source: tree-sitter)
-3. Static-analysis pass over AST: detect SDK/DB patterns:
-   - `boto3.client("s3").put_object(Bucket=…)` → candidate `uses` → S3 resource
-   - ORM model references → candidate `queries` → table name
-   - Raw SQL strings → candidate `queries` → table name (regex + confidence 0.7)
-4. Match detected identifiers against `resources:` from catalog → emit `uses`/`queries` edges
+**Input:** Cloned codebase repo. Language from catalog.
 
-**Libraries:**
-- `tree-sitter` + `tree-sitter-python` (MVP language — add others later)
-- `tree-sitter-languages` (pre-built grammars, optional shortcut)
+**Behaviour:**
+- Parse every source file with the Tree-sitter grammar matching `catalog.language`
+- Extract: functions, classes, modules, import statements, call expressions
+- Build nodes: Function, Class, Module
+- Build edges: `calls`, `imports`, `contains`, `defined_in`
+- All edges tagged `source: static, confidence: 1.0`
 
----
+**SDK/DB Call Detection (within the same pass):**
+- Pattern-match known SDK call shapes in the AST:
+  - Database: SQLAlchemy models, raw SQL strings, psycopg/asyncpg calls → extract table names → `queries` edge to Table node
+  - AWS: `boto3.client('s3').get_object(Bucket='X')` → `uses` edge to Resource node with identifier X
+  - HTTP clients: `requests.get('https://...')`, `httpx`, `aiohttp` → `uses` edge to Resource node (candidate, lower confidence)
+- Match extracted identifiers against declared Resources in catalog
+- Unmatched identifiers: create Resource node anyway, tag edge `source: static, confidence: 0.6, evidence: "inferred from SDK call at file:line"`
 
-### 3. Dependency Manifest (`app/ingestion/manifest/`)
-Parse lockfiles → `Library` nodes + `depends_on` edges. No AST, no LLM — deterministic file read.
-
-| Ecosystem | Lockfile |
-|---|---|
-| Python | `poetry.lock`, `uv.lock`, `requirements.txt` |
-| Node | `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml` |
-| Go | `go.sum` |
+**Supported language for MVP:** Python. One grammar, full depth.
 
 ---
 
-### 4. Infra Graph (`app/ingestion/infra/`)
-Only runs when `repository.infrastructure` is set in catalog.
+### 3. Lockfile Parser
 
-- **Terraform:** parse `.tfstate` (JSON) or HCL via `python-hcl2` → `Resource` nodes + `provisions` edges
-- **Pulumi:** parse `Pulumi.<stack>.yaml` state export → same output
-- Edge type is `provisions` (proves creation), not `uses` (proves connection)
-- If no infra repo: resources come from `catalog.yaml` `resources:` — fallback, not a gap
+**Input:** Lockfile in repo root — `poetry.lock`, `requirements.txt` + `pip freeze`, `package-lock.json`, `Cargo.lock`, `go.sum`.
 
----
-
-### 5. Resource Linking (`app/ingestion/resources/`)
-Connect code calls to actual resources.
-
-- **Postgres:** connect + `SELECT table_name, column_name, data_type FROM information_schema.columns` + FK query → `Table` nodes; match against step 2 table names → `queries` edges
-- **S3/SQS/Kafka:** no schema step — `uses` edges come directly from the SDK-call identifier match in step 2
+**Behaviour:**
+- Detect lockfile type automatically
+- Parse all dependencies (direct + transitive)
+- Create Library nodes with name, version, ecosystem
+- Create `depends_on` edges from Service → Library (direct) and Library → Library (transitive)
+- All edges tagged `source: static, confidence: 1.0`
 
 ---
 
-### 6. Runtime Adapter (`app/ingestion/runtime/`)
-One adapter, swappable. Normalize to `Service → Service {rate, error_rate, p99}` edges.
+### 4. Vulnerability Scanner Integration
 
-| Adapter | Source |
-|---|---|
-| `otel` | OTel collector metrics API (MVP default) |
-| `mesh` | Istio/Linkerd Prometheus scrape |
-| `ebpf` | Pixie / Hubble API |
-| `none` | Skip — no runtime edges |
+**Input:** The lockfile from step 3.
 
----
+**Behaviour:**
+- Run `osv-scanner` CLI against the lockfile (or query OSV API directly)
+- For each finding: create Vulnerability node (cve_id, severity, fixed_version)
+- Create `affects` edge from Vulnerability → Library
+- Attach to Library node: `has_known_vulns: true`, `max_severity: critical|high|medium|low`
+- All edges tagged `source: scanner, confidence: 1.0`
 
-### 7. Entity Resolution (`app/resolution/`)
-Match candidate nodes/edges that refer to the same real entity across sources.
-
-1. **Deterministic pass:** exact match on `identifiers` field from catalog → confidence 1.0
-2. **LLM resolver (residual only):** send unmatched candidates to Claude with surrounding context → returns `(match, confidence, evidence)`
-3. Auto-merge if confidence ≥ threshold (default 0.85); queue remainder for human review
-4. Never emit an edge without a source and confidence
-
-**Libraries:** `anthropic` SDK
+**Important:** Do not build a CVE matcher. Consume osv-scanner output only.
 
 ---
 
-### 8. Graph Store (`app/repository/`)
-FalkorDB via the `falkordb` Python client (already wired).
+### 5. Database Schema Introspection
 
-- One graph per environment (default: `unifier`)
-- All writes go through repository classes — no raw Cypher outside `app/repository/`
-- Index on: `Service.name`, `Function.id`, `Resource.identifier`, `Table.name`, `Library.name`
+**Input:** Connection string for each `type: postgres` resource declared in catalog.
 
----
+**Behaviour:**
+- Connect and introspect: tables, columns (name, type, nullable), foreign keys, indexes
+- Create Table and Column nodes
+- Create `has_column`, `foreign_key` edges
+- Cross-reference with `owns` list from catalog: if catalog says `owns: ["orders"]`, verify table exists, create `owns` edge from Service → Table
+- All edges tagged `source: static, confidence: 1.0`
 
-### 9. MCP Server (`app/mcp/`)
-Two tools only. Works on any node type — service, table, library, function.
-
-```
-get_blast_radius(node_id: str, depth: int = 3) -> subgraph
-  Traverses incoming edges: what depends on this node?
-
-get_dependencies(node_id: str, depth: int = 3) -> subgraph
-  Traverses outgoing edges: what does this node depend on?
-```
-
-Both return the subgraph as structured evidence (nodes + edges with source/confidence), not a flat list.
-
-**Library:** `mcp` (Anthropic MCP Python SDK)
+**MVP scope:** PostgreSQL only. One connector.
 
 ---
 
-### 10. Freshness (`app/freshness/`)
-- **Git webhook:** POST `/webhooks/github` → re-parse only changed files (code graph + manifest)
-- **CLI sync command:** `uv run python -m unifier sync --catalog catalog.yaml` — re-runs infra/resources/runtime full pass
-- No event pipeline yet — manual or webhook triggered only
+### 6. IaC Parser (optional — only if `repository.infrastructure` is set)
+
+**Input:** Cloned infrastructure repo. Parse `terraform.tfstate` or run `terraform show -json`.
+
+**Behaviour:**
+- Extract all resources from state: create TerraformRes nodes
+- Create `provisions` edge from TerraformRes → Resource when the provisioned resource matches a declared Resource by identifier, ARN, or tags
+- Edge type is strictly `provisions` — this means "IaC created it", NOT "service uses it"
+- Unmatched Terraform resources: create Resource node, tag `source: iac, confidence: 0.8, evidence: "provisioned by module X but not declared in catalog"`
+- All edges tagged `source: iac`
+
+**If no infrastructure repo declared:** skip entirely. Resources come from catalog declarations + code-inferred `uses` edges only.
 
 ---
 
-## API Routes (FastAPI)
+### 7. Runtime Adapter (one, swappable)
 
-```
-POST   /api/v1/catalog/ingest          Ingest a catalog.yaml
-GET    /api/v1/graph/node/{node_id}    Fetch a single node
-GET    /api/v1/graph/blast-radius      Blast radius query
-GET    /api/v1/graph/dependencies      Dependencies query
-POST   /api/v1/webhooks/github         GitHub push webhook
-POST   /api/v1/sync                    Manual full re-sync
-GET    /api/v1/system/health           Health + DB ping
+**Input:** Whichever telemetry source exists in the target environment.
+
+**Adapter interface (all adapters implement the same contract):**
+
+```python
+class RuntimeAdapter(Protocol):
+    def get_service_edges(self) -> list[ServiceEdge]:
+        """Returns observed service-to-service communication edges."""
+        ...
+
+@dataclass
+class ServiceEdge:
+    source_service: str      # workload name / OTel service.name
+    target_service: str
+    protocol: str            # http, grpc, tcp
+    rate_per_minute: float
+    error_rate: float
+    last_seen: datetime
 ```
 
+**MVP adapters (build one, stub the others):**
+- **Istio/Envoy metrics:** scrape `istio_requests_total` from Prometheus, extract source/destination workload labels
+- **OpenTelemetry:** query Tempo/Jaeger API for service-to-service span summaries
+- **eBPF/Hubble:** query Hubble API for L7 flow summaries
+
+**Behaviour:**
+- Normalize all output to `ServiceEdge`
+- Create `invokes` edges between Service nodes
+- Match workload names to declared Service names via `identifiers.tags` in catalog
+- Unmatched names: flag for entity resolution
+- All edges tagged `source: runtime, confidence: 0.9`
+
 ---
 
-## Directory Structure
+### 8. Entity Resolution
 
+**Purpose:** Match identities across layers. The same service appears as a repo name, a K8s deployment, an OTel `service.name`, a Terraform module, and an AWS tag value.
+
+**Two-pass approach:**
+
+**Pass 1 — Deterministic (always runs first):**
+- Match on `identifiers.tags` from catalog (exact key-value match)
+- Match on naming conventions (configurable regex)
+- Match on shared identifiers (ARN, resource ID)
+- Confidence: 1.0 for exact tag match, 0.9 for naming convention match
+
+**Pass 2 — LLM-assisted (residual only):**
+- For unmatched nodes: send candidate pairs + their properties to LLM
+- LLM returns: match/no-match, confidence score, evidence string
+- Auto-merge if confidence > 0.85
+- Queue for human review if 0.5 < confidence < 0.85
+- Discard if confidence < 0.5
+- **Hard rule: LLM never creates an edge with no evidence. Every merge includes the evidence string.**
+
+**Output:** Merge operations applied to the graph (two nodes become one, edges deduplicated).
+
+---
+
+### 9. Graph Store (FalkorDB)
+
+**Setup:**
+- FalkorDB instance (Docker for local dev)
+- Single graph namespace per service for MVP
+- Cypher for all queries
+
+**Indexing:**
+- Index on: `Service.name`, `Function.name`, `Library.name`, `Table.name`, `Resource.identifier`, `Vulnerability.cve_id`
+
+**Write pattern:**
+- Full rebuild on first ingest
+- Incremental updates on subsequent runs (diff changed files only)
+
+---
+
+### 10. MCP Server
+
+**Two tools only:**
+
+**`get_blast_radius(node_type, node_identifier, depth=3)`**
+- Starting from the identified node, traverse all incoming edges up to `depth` hops
+- Return: list of affected nodes, the path to each, edge metadata (source, confidence, timestamp)
+- Use case: "what breaks if I change this function / drop this table / upgrade this library"
+
+**`get_dependencies(node_type, node_identifier, depth=3)`**
+- Starting from the identified node, traverse all outgoing edges up to `depth` hops
+- Return: list of dependency nodes, the path to each, edge metadata
+- Use case: "what does this service / function / library depend on"
+
+**Response format:**
+
+```json
+{
+  "query_node": {"type": "Table", "identifier": "orders"},
+  "results": [
+    {
+      "node": {"type": "Function", "identifier": "create_order", "file": "src/orders/service.py", "line": 42},
+      "path": [
+        {"edge": "queries", "source": "static", "confidence": 1.0, "evidence": "SQLAlchemy query at service.py:45"}
+      ]
+    },
+    {
+      "node": {"type": "Service", "identifier": "billing-service"},
+      "path": [
+        {"edge": "queries", "source": "static", "confidence": 1.0, "evidence": "SQLAlchemy query at service.py:45"},
+        {"edge": "invokes", "source": "runtime", "confidence": 0.9, "evidence": "OTel trace, 240 calls/min avg"}
+      ]
+    }
+  ],
+  "metadata": {
+    "graph_freshness": "2026-07-06T14:30:00Z",
+    "total_nodes_traversed": 47,
+    "edges_below_confidence_threshold": 2
+  }
+}
 ```
-app/
-├── api/
-│   └── v1/
-│       └── routes/
-│           ├── __init__.py
-│           ├── catalog.py
-│           ├── graph.py
-│           ├── sync.py
-│           ├── system.py
-│           └── webhooks.py
-├── catalog/
-│   ├── __init__.py
-│   ├── loader.py          # load + validate catalog.yaml
-│   └── schema.py          # pydantic models for catalog
-├── ingestion/
-│   ├── code/
-│   │   ├── __init__.py
-│   │   ├── parser.py      # tree-sitter walk + AST → nodes/edges
-│   │   ├── call_graph.py  # call graph builder
-│   │   └── sdk_detector.py  # SDK/DB call pattern matching
-│   ├── manifest/
-│   │   ├── __init__.py
-│   │   ├── poetry.py
-│   │   ├── uv_lock.py
-│   │   └── npm.py
-│   ├── infra/
-│   │   ├── __init__.py
-│   │   ├── terraform.py
-│   │   └── pulumi.py
-│   ├── resources/
-│   │   ├── __init__.py
-│   │   └── postgres.py    # schema introspection
-│   └── runtime/
-│       ├── __init__.py
-│       ├── base.py        # abstract adapter
-│       ├── otel.py
-│       └── mesh.py
-├── resolution/
-│   ├── __init__.py
-│   ├── deterministic.py
-│   └── llm.py
-├── mcp/
-│   ├── __init__.py
-│   └── server.py          # MCP tool definitions
-├── repository/
-│   ├── __init__.py
-│   ├── connection.py      # FalkorDB client (exists)
-│   ├── nodes.py           # node CRUD
-│   └── edges.py           # edge CRUD + traversal queries
-├── freshness/
-│   ├── __init__.py
-│   └── webhook.py
-├── main.py
-└── settings.py
-```
 
 ---
 
-## Libraries to Add
+### 11. Freshness (minimal)
 
-| Package | Purpose | Priority |
-|---|---|---|
-| `tree-sitter` | Code AST parsing | MVP |
-| `tree-sitter-python` | Python grammar | MVP |
-| `mcp` | MCP server SDK | MVP |
-| `anthropic` | LLM entity resolver | MVP |
-| `asyncpg` | Postgres schema introspection | MVP |
-| `gitpython` | Repo cloning + diff for freshness | MVP |
-| `python-hcl2` | Terraform HCL parsing | MVP |
-| `pyyaml` | catalog.yaml loading | MVP (already transitive) |
-| `httpx` | OTel/mesh API calls | MVP |
-| `pytest-asyncio` | Async test support | Dev |
-| `pytest-cov` | Coverage | Dev |
-| `respx` | Mock httpx in tests | Dev |
+- **Git webhook endpoint:** receives push events, re-parses only changed files, updates graph incrementally
+- **CLI command `unifier sync`:** manually triggers full re-sync of all layers (IaC, DB schema, runtime, vuln scan)
+- **Staleness tracking:** every node/edge has `last_updated` timestamp, returned in every query
 
 ---
 
-## Skills / Knowledge Required
+### 12. CLI
 
-| Area | What's needed |
-|---|---|
-| Tree-sitter | Writing queries against ASTs; understanding node types per language grammar |
-| Cypher / FalkorDB | Graph traversal queries; index creation; subgraph projection |
-| MCP protocol | Tool schema definition; response format; transport (stdio vs HTTP) |
-| Postgres introspection | `information_schema` queries; FK resolution |
-| Terraform state | `.tfstate` JSON structure; resource address parsing |
-| OTel metrics | `service.name` label conventions; metric names for request rate/errors |
-| Pydantic v2 | `model_validator`, discriminated unions for multi-type resource list |
-| Async Python | `asyncio`, `asyncpg`, async tree-sitter walks |
-| Entity resolution | Confidence scoring; threshold tuning; evidence provenance |
+**Commands:**
+
+- `unifier init` — validate catalog.yaml, set up FalkorDB graph
+- `unifier ingest` — run full ingestion pipeline (code → lockfile → DB → IaC → runtime → vulns → entity resolution)
+- `unifier sync` — re-run all adapters, update graph
+- `unifier query blast-radius <node_type> <identifier>` — CLI wrapper around the MCP tool
+- `unifier query deps <node_type> <identifier>` — CLI wrapper around the MCP tool
+- `unifier status` — show graph stats (node counts by type, edge counts, staleness, unresolved entity matches)
 
 ---
 
-## Deferred (explicitly out of MVP)
+## Tech Stack
 
-- IAM/policy-based usage inference
-- Live cloud-account scan (no infra repo + no catalog declaration)
-- Service-to-service dependency inference via outbound-call detection
-- Multi-environment (prod/staging/dev)
-- Drift detection (declared vs. observed)
-- Network/security-group layer
-- Dashboard/UI
+| Component          | Technology                              |
+|--------------------|-----------------------------------------|
+| Language           | Python 3.14                             |
+| Graph DB           | FalkorDB (Docker)                       |
+| Code parsing       | tree-sitter + tree-sitter-python        |
+| Lockfile parsing   | custom (poetry.lock, requirements.txt)  |
+| Vuln scanning      | osv-scanner CLI or OSV API              |
+| DB introspection   | psycopg / SQLAlchemy inspect            |
+| IaC parsing        | json (terraform show -json output)      |
+| Runtime            | prometheus-api-client or OTel API       |
+| Entity resolution  | deterministic matcher + Anthropic API   |
+| MCP server         | mcp python SDK                          |
+| CLI                | click or typer                          |
+| Frontend           | ReactJS                                 |
+
+---
+
+## Explicitly Deferred (not in MVP)
+
 - NL-to-Cypher / chat interface
-- Multi-repo, multi-language (beyond Python MVP)
-- Vulnerability enrichment (Dependabot/osv-scanner) — first stretch goal post-MVP
+- Multi-repo ingestion
+- Multi-language support (add grammars later)
+- Network / security group / VPC layer
+- IAM / resource-policy-based usage inference
+- Live cloud-account scanning (CloudQuery/Steampipe fallback)
+- Drift detection (declared vs observed reconciliation)
+- Multi-environment (prod/staging/dev)
+- SBOM generation
+- License compliance scanning
+- Reachability analysis for vulns (post-MVP — uses call graph + runtime to filter CVEs by actual reachability)
+
+---
+
+## Success Criteria
+
+The MVP is done when you can:
+
+1. Point it at one Python repo with a `catalog.yaml`
+2. Run `unifier ingest`
+3. Ask via MCP: `get_blast_radius("Table", "orders")` and get back the functions that query it, the service that owns those functions, the libraries it depends on, and the other services that call it at runtime — with evidence and confidence on every edge
+4. Ask via MCP: `get_dependencies("Library", "requests")` and get back which functions import it, whether it has known CVEs, and what severity
+5. Every edge in the response has: source, confidence, evidence, timestamp

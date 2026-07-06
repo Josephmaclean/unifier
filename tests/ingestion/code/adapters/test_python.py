@@ -102,3 +102,64 @@ def test_decorated_method(adapter: PythonAdapter, tmp_path: Path) -> None:
     source = "class B:\n    @staticmethod\n    def static_fn():\n        pass\n"
     result = _parse(adapter, source, tmp_path)
     assert any(f.name == "static_fn" and f.class_name == "B" for f in result.functions)
+
+
+# ---------------------------------------------------------------------------
+# Import detection
+# ---------------------------------------------------------------------------
+
+
+def test_import_statement_captured(adapter: PythonAdapter, tmp_path: Path) -> None:
+    source = "import os\nimport sys\n"
+    result = _parse(adapter, source, tmp_path)
+    imported = [imp[1] for imp in result.imports]
+    assert "os" in imported
+    assert "sys" in imported
+
+
+def test_from_import_captured(adapter: PythonAdapter, tmp_path: Path) -> None:
+    source = "from pathlib import Path\nfrom collections import OrderedDict\n"
+    result = _parse(adapter, source, tmp_path)
+    imported = [imp[1] for imp in result.imports]
+    assert "pathlib" in imported
+    assert "collections" in imported
+
+
+def test_import_records_source_file(adapter: PythonAdapter, tmp_path: Path) -> None:
+    source = "import os\n"
+    result = _parse(adapter, source, tmp_path)
+    assert result.imports[0][0] == "sample.py"
+
+
+# ---------------------------------------------------------------------------
+# SDK call detection
+# ---------------------------------------------------------------------------
+
+
+def test_boto3_s3_call_detected(adapter: PythonAdapter, tmp_path: Path) -> None:
+    source = (
+        "import boto3\n"
+        "def upload():\n"
+        "    boto3.client('s3').put_object(Bucket='my-bucket', Key='k', Body=b'')\n"
+    )
+    result = _parse(adapter, source, tmp_path)
+    sdk_ids = [c.identifier for c in result.sdk_calls if c.call_type == "boto3"]
+    assert "my-bucket" in sdk_ids
+
+
+def test_http_call_detected(adapter: PythonAdapter, tmp_path: Path) -> None:
+    source = (
+        "import requests\n"
+        "def fetch():\n"
+        "    requests.get('https://api.example.com/data')\n"
+    )
+    result = _parse(adapter, source, tmp_path)
+    sdk_calls = [c for c in result.sdk_calls if c.call_type == "http"]
+    assert any("api.example.com" in c.identifier for c in sdk_calls)
+    assert all(c.confidence <= 0.6 for c in sdk_calls)
+
+
+def test_no_sdk_calls_in_plain_function(adapter: PythonAdapter, tmp_path: Path) -> None:
+    source = "def add(a, b):\n    return a + b\n"
+    result = _parse(adapter, source, tmp_path)
+    assert result.sdk_calls == []

@@ -57,6 +57,11 @@ class ModelsConfig(BaseModel):
         return self
 
 
+class AnthropicConfig(BaseModel):
+    api_key: SecretStr | None = None
+    model: str = "claude-sonnet-4-6"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -69,6 +74,7 @@ class Settings(BaseSettings):
     database: DatabaseConfig = DatabaseConfig()
     logging: LoggingConfig = LoggingConfig()
     models: ModelsConfig = ModelsConfig()
+    anthropic: AnthropicConfig = AnthropicConfig()
 
 
 settings = Settings()

@@ -11,8 +11,8 @@ from app.ingestion.code.adapters.python import PythonAdapter
 from app.ingestion.code.embedder import CodeEmbedder
 from app.ingestion.code.walker import walk_repo
 from app.models.class_node import ClassNode
-from app.models.file_node import FileNode
 from app.models.function import FunctionNode
+from app.models.module_node import ModuleNode
 from app.models.service import ServiceNode
 
 _T = TypeVar("_T")
@@ -31,7 +31,7 @@ class CodeIndexer:
     ) -> None:
         self._graph = graph
         self._service_repo: Repository[ServiceNode] = Repository(graph, ServiceNode)
-        self._file_repo: Repository[FileNode] = Repository(graph, FileNode)
+        self._module_repo: Repository[ModuleNode] = Repository(graph, ModuleNode)
         self._function_repo: Repository[FunctionNode] = Repository(graph, FunctionNode)
         self._class_repo: Repository[ClassNode] = Repository(graph, ClassNode)
         self._adapters = [PythonAdapter()]
@@ -52,22 +52,20 @@ class CodeIndexer:
             service.id = existing[0].id
         self._service_repo.save(service)
         if not existing:
-            # CREATE doesn't store id as a property; persist it so ORM lookups work.
             self._graph.query(_PERSIST_ID, {"nid": service.id})
-        # The ORM has no multi-hop traversal delete, so raw Cypher is used here.
         # Deepest level first to respect edge constraints.
         self._graph.query(
-            "MATCH (:Service {url: $url})-[:HAS_FILE]->(:File)"
+            "MATCH (:Service {url: $url})-[:HAS_FILE]->(:Module)"
             "-[:DEFINES_CLASS]->(:Class)-[:HAS_FUNCTION]->(m:Function) DETACH DELETE m",
             {"url": service.url},
         )
         self._graph.query(
-            "MATCH (:Service {url: $url})-[:HAS_FILE]->(:File)"
+            "MATCH (:Service {url: $url})-[:HAS_FILE]->(:Module)"
             "-[:DEFINES_CLASS|DEFINES_FUNCTION]->(n) DETACH DELETE n",
             {"url": service.url},
         )
         self._graph.query(
-            "MATCH (:Service {url: $url})-[:HAS_FILE]->(f:File) DETACH DELETE f",
+            "MATCH (:Service {url: $url})-[:HAS_FILE]->(m:Module) DETACH DELETE m",
             {"url": service.url},
         )
 
@@ -148,21 +146,25 @@ class CodeIndexer:
                 parent_cn.functions = methods
                 self._class_repo.save(parent_cn)
 
-    def _create_files(
+    def _create_modules(
         self,
         parsed_by_path: dict[str, tuple[str, ParsedFile]],
         file_classes: dict[str, list[ClassNode]],
         file_standalone_fns: dict[str, list[FunctionNode]],
-    ) -> list[FileNode]:
-        all_files: list[FileNode] = []
+    ) -> list[ModuleNode]:
+        all_modules: list[ModuleNode] = []
         for rel_path in parsed_by_path:
             language = _language_from_path(rel_path)
-            file_node = FileNode(path=rel_path, language=language)  # type: ignore[call-arg]
-            file_node.classes = file_classes.get(rel_path, [])
-            file_node.functions = file_standalone_fns.get(rel_path, [])
-            self._create(self._file_repo, file_node)
-            all_files.append(file_node)
-        return all_files
+            module_node = ModuleNode(  # type: ignore[call-arg]
+                name=_module_name(rel_path),
+                file_path=rel_path,
+                language=language,
+            )
+            module_node.classes = file_classes.get(rel_path, [])
+            module_node.functions = file_standalone_fns.get(rel_path, [])
+            self._create(self._module_repo, module_node)
+            all_modules.append(module_node)
+        return all_modules
 
     def _create_calls(
         self,
@@ -195,7 +197,7 @@ class CodeIndexer:
             self._create_functions(parsed_by_path)
         )
         self._link_methods(class_map, class_methods)
-        all_files = self._create_files(
+        all_modules = self._create_modules(
             parsed_by_path, file_classes, file_standalone_fns
         )
         self._create_calls(parsed_by_path, func_map, all_functions)
@@ -204,7 +206,7 @@ class CodeIndexer:
                 all_functions, fn_sources, self._embedder, self._function_repo
             )
             _embed_classes(all_classes, class_sources, self._embedder, self._class_repo)
-        service.files = all_files
+        service.files = all_modules
         self._service_repo.save(service)
         return service
 
@@ -214,6 +216,15 @@ def _language_from_path(path: str) -> str:
     return {".py": "python", ".ts": "typescript", ".js": "javascript"}.get(
         ext, "unknown"
     )
+
+
+def _module_name(rel_path: str) -> str:
+    """Convert a relative file path to a dotted module name."""
+    p = Path(rel_path)
+    parts = list(p.with_suffix("").parts)
+    if parts and parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts) if parts else p.stem
 
 
 def _embed_functions(
