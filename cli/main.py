@@ -18,9 +18,7 @@ app = typer.Typer(name="unifier", help="Unified engineering graph CLI.")
 query_app = typer.Typer(help="Query the graph.")
 app.add_typer(query_app, name="query")
 
-_CATALOG_ARG = typer.Option(
-    "catalog.yaml", "--catalog", "-c", help="Path to catalog.yaml"
-)
+_CATALOG_ARG = typer.Option("--catalog", "-c", help="Path to catalog.yaml")
 
 
 def _connect() -> falkordb.Graph:

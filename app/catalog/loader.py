@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 import falkordb
@@ -75,8 +76,12 @@ def ingest_catalog(
             "MERGE (s)-[e:OWNS]->(r) "
             "SET e.source = 'declared', e.confidence = 1.0, "
             "    e.evidence = 'declared in catalog.yaml', "
-            "    e.timestamp = datetime()",
-            {"sname": catalog.name, "rid": decl.identifier},
+            "    e.timestamp = $ts",
+            {
+                "sname": catalog.name,
+                "rid": decl.identifier,
+                "ts": datetime.now(timezone.utc).isoformat(),
+            },
         )
 
     return service, resource_nodes

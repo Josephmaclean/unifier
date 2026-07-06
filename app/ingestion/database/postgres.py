@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 import asyncpg
@@ -158,11 +159,12 @@ def _persist_tables(
                 "      (c:Column {name: $cname, table_name: $tname}) "
                 "MERGE (t)-[e:HAS_COLUMN]->(c) "
                 "SET e.source = 'static', e.confidence = 1.0, "
-                "    e.evidence = 'DB introspection', e.timestamp = datetime()",
+                "    e.evidence = 'DB introspection', e.timestamp = $ts",
                 {
                     "tname": table_name,
                     "dbid": ctx.db_identifier,
                     "cname": col_row["column_name"],
+                    "ts": datetime.now(timezone.utc).isoformat(),
                 },
             )
 
@@ -187,6 +189,10 @@ def _persist_owns_edges(tables_by_name: dict[str, TableNode], ctx: _PersistCtx) 
                     "MATCH (s:Service {name: $sname}), (t:Table {name: $tname}) "
                     "MERGE (s)-[e:OWNS]->(t) "
                     "SET e.source = 'declared', e.confidence = 1.0, "
-                    "    e.evidence = 'declared in catalog.yaml', e.timestamp = datetime()",
-                    {"sname": ctx.service.name, "tname": owned_table},
+                    "    e.evidence = 'declared in catalog.yaml', e.timestamp = $ts",
+                    {
+                        "sname": ctx.service.name,
+                        "tname": owned_table,
+                        "ts": datetime.now(timezone.utc).isoformat(),
+                    },
                 )

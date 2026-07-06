@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 import falkordb
@@ -68,6 +69,7 @@ def _persist(
         name_to_node[lib.name] = node
 
     # Second pass: write edges
+    ts = datetime.now(timezone.utc).isoformat()
     for lib in libraries:
         if lib.is_direct and service.name:
             graph.query(
@@ -75,8 +77,8 @@ def _persist(
                 "MERGE (s)-[e:DEPENDS_ON]->(l) "
                 "SET e.source = 'static', e.confidence = 1.0, "
                 "    e.evidence = 'direct dependency in lockfile', "
-                "    e.timestamp = datetime()",
-                {"sname": service.name, "lname": lib.name},
+                "    e.timestamp = $ts",
+                {"sname": service.name, "lname": lib.name, "ts": ts},
             )
         for dep_name in lib.depends_on:
             if dep_name in name_to_node:
@@ -85,8 +87,8 @@ def _persist(
                     "MERGE (a)-[e:DEPENDS_ON]->(b) "
                     "SET e.source = 'static', e.confidence = 1.0, "
                     "    e.evidence = 'transitive dependency in lockfile', "
-                    "    e.timestamp = datetime()",
-                    {"aname": lib.name, "bname": dep_name},
+                    "    e.timestamp = $ts",
+                    {"aname": lib.name, "bname": dep_name, "ts": ts},
                 )
 
     return list(name_to_node.values())

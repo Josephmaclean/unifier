@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -99,12 +100,13 @@ def _persist(
                 "      (r:Resource {identifier: $rid}) "
                 "MERGE (t)-[e:PROVISIONS]->(r) "
                 "SET e.source = 'iac', e.confidence = 1.0, "
-                "    e.evidence = $evidence, e.timestamp = datetime()",
+                "    e.evidence = $evidence, e.timestamp = $ts",
                 {
                     "rtype": tf_res.resource_type,
                     "rname": tf_res.resource_name,
                     "rid": matched_identifier,
                     "evidence": f"terraform resource {tf_res.resource_type}.{tf_res.resource_name}",
+                    "ts": datetime.now(timezone.utc).isoformat(),
                 },
             )
         else:
@@ -124,7 +126,7 @@ def _persist(
                 "      (r:Resource {identifier: $rid}) "
                 "MERGE (t)-[e:PROVISIONS]->(r) "
                 "SET e.source = 'iac', e.confidence = 0.8, "
-                "    e.evidence = $evidence, e.timestamp = datetime()",
+                "    e.evidence = $evidence, e.timestamp = $ts",
                 {
                     "rtype": tf_res.resource_type,
                     "rname": tf_res.resource_name,
@@ -133,6 +135,7 @@ def _persist(
                         f"provisioned by {tf_res.module_path or 'root'}"
                         " but not declared in catalog"
                     ),
+                    "ts": datetime.now(timezone.utc).isoformat(),
                 },
             )
 

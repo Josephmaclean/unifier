@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 import falkordb
@@ -102,11 +103,12 @@ def ingest_vulns(
             "MATCH (v:Vulnerability {cve_id: $cve_id}), (l:Library {name: $lname}) "
             "MERGE (v)-[e:AFFECTS]->(l) "
             "SET e.source = 'scanner', e.confidence = 1.0, "
-            "    e.evidence = $evidence, e.timestamp = datetime()",
+            "    e.evidence = $evidence, e.timestamp = $ts",
             {
                 "cve_id": finding.cve_id,
                 "lname": finding.library_name,
                 "evidence": f"OSV advisory for {finding.library_name}=={finding.library_version}",
+                "ts": datetime.now(timezone.utc).isoformat(),
             },
         )
 
@@ -117,7 +119,8 @@ def ingest_vulns(
             "CASE WHEN l.max_severity IS NULL THEN $sev "
             "     WHEN $sev = 'CRITICAL' THEN 'CRITICAL' "
             "     WHEN $sev = 'HIGH' AND l.max_severity <> 'CRITICAL' THEN 'HIGH' "
-            "     WHEN $sev = 'MEDIUM' AND l.max_severity NOT IN ['CRITICAL','HIGH'] THEN 'MEDIUM' "
+            "     WHEN $sev = 'MEDIUM' AND l.max_severity <> 'CRITICAL'"
+            "          AND l.max_severity <> 'HIGH' THEN 'MEDIUM' "
             "     ELSE l.max_severity END",
             {"lname": finding.library_name, "sev": finding.severity},
         )
