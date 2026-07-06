@@ -25,6 +25,7 @@ repos:
         language: system
         args: ["-r", "app/"]
         types: [python]
+        pass_filenames: false
 
       - id: pylint
         name: pylint

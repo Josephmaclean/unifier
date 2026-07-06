@@ -1,6 +1,6 @@
-from __future__ import annotations
+from typing import List
 
-from falkordb_orm import indexed, node
+from falkordb_orm import indexed, node, relationship
 
 
 @node("Function")
@@ -11,3 +11,5 @@ class FunctionNode:
     line_start: int
     line_end: int
     signature: str | None = None
+    embedding: list[float] | None = None
+    calls: List["FunctionNode"] = relationship("CALLS", direction="OUTGOING")

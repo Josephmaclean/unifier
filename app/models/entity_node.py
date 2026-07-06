@@ -3,9 +3,11 @@ from __future__ import annotations
 from falkordb_orm import indexed, node
 
 
-@node("Table")
-class TableNode:
+@node("Entity")
+class EntityNode:
     id: int | None = None
     name: str = indexed()
-    schema_name: str = "public"
+    namespace: str | None = (
+        None  # schema (SQL), database (Mongo), index (Elasticsearch)
+    )
     resource_id: int | None = None

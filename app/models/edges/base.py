@@ -13,8 +13,10 @@ class EdgeType(StrEnum):
     QUERIES = "queries"
     PROVISIONS = "provisions"
     DEPENDS_ON = "depends_on"
-    CONTAINS = "contains"
-    MEMBER_OF = "member_of"
+    HAS_FILE = "has_file"
+    HAS_FUNCTION = "has_function"
+    DEFINES_CLASS = "defines_class"
+    DEFINES_FUNCTION = "defines_function"
 
 
 class EdgeSource(StrEnum):

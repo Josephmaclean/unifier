@@ -2,18 +2,20 @@ import falkordb
 from falkordb_orm import SchemaManager
 
 from app.models.class_node import ClassNode
+from app.models.entity_node import EntityNode
+from app.models.file_node import FileNode
 from app.models.function import FunctionNode
 from app.models.library import LibraryNode
 from app.models.resource import ResourceNode
 from app.models.service import ServiceNode
-from app.models.table import TableNode
 
 _ENTITY_CLASSES = [
     ServiceNode,
+    FileNode,
     FunctionNode,
     ClassNode,
     ResourceNode,
-    TableNode,
+    EntityNode,
     LibraryNode,
 ]
 

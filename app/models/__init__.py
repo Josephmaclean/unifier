@@ -2,39 +2,45 @@ from app.models.class_node import ClassNode
 from app.models.edges import (
     BaseEdge,
     CallsEdge,
-    ContainsEdge,
+    DefinesClassEdge,
+    DefinesFunctionEdge,
     DependsOnEdge,
     EdgeSource,
     EdgeType,
-    MemberOfEdge,
+    HasFileEdge,
+    HasFunctionEdge,
     ProvisionsEdge,
     QueriesEdge,
     UsesEdge,
 )
+from app.models.entity_node import EntityNode
+from app.models.file_node import FileNode
 from app.models.function import FunctionNode
 from app.models.graph import apply_schema
 from app.models.library import LibraryNode
 from app.models.resource import ResourceNode, ResourceType
 from app.models.service import ServiceNode
-from app.models.table import TableNode
 
 __all__ = [
     "BaseEdge",
     "CallsEdge",
     "ClassNode",
-    "ContainsEdge",
+    "DefinesClassEdge",
+    "DefinesFunctionEdge",
     "DependsOnEdge",
     "EdgeSource",
     "EdgeType",
+    "EntityNode",
+    "FileNode",
     "FunctionNode",
+    "HasFileEdge",
+    "HasFunctionEdge",
     "LibraryNode",
-    "MemberOfEdge",
     "ProvisionsEdge",
     "QueriesEdge",
     "ResourceNode",
     "ResourceType",
     "ServiceNode",
-    "TableNode",
     "UsesEdge",
     "apply_schema",
 ]
