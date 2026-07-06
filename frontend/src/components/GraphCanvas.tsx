@@ -12,7 +12,7 @@ import {
   BackgroundVariant,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import type { TraversalResult, TraversalNode } from "../api/types";
+import type { GraphNode, ProjectGraphResult, TraversalNode, TraversalResult } from "../api/types";
 
 const NODE_COLOR: Record<string, string> = {
   Service: "#ffffff",
@@ -32,7 +32,14 @@ function nodeColor(type: string) {
   return NODE_COLOR[type] ?? NODE_COLOR.Unknown;
 }
 
-function buildGraph(
+const NODE_DEPTH: Record<string, number> = {
+  Service: 0,
+  Module: 1, Library: 1, Resource: 1,
+  Class: 2, Function: 2, TerraformRes: 2,
+  Column: 3, Vulnerability: 2,
+};
+
+function buildTraversalGraph(
   result: TraversalResult,
   queryNodeId: string,
 ): { nodes: Node[]; edges: Edge[] } {
@@ -106,36 +113,111 @@ function buildGraph(
   return { nodes, edges };
 }
 
+function buildProjectGraph(pg: ProjectGraphResult): { nodes: Node[]; edges: Edge[] } {
+  const byType: Record<string, GraphNode[]> = {};
+  for (const n of pg.nodes) {
+    if (!byType[n.node_type]) byType[n.node_type] = [];
+    byType[n.node_type].push(n);
+  }
+
+  const posMap: Record<string, { x: number; y: number }> = {};
+  for (const [type, group] of Object.entries(byType)) {
+    const depth = NODE_DEPTH[type] ?? 2;
+    const radius = depth * 260 + 120;
+    group.forEach((n, i) => {
+      const angle = (i / Math.max(group.length, 1)) * 2 * Math.PI - Math.PI / 2;
+      posMap[n.id] = {
+        x: Math.cos(angle) * radius,
+        y: Math.sin(angle) * radius,
+      };
+    });
+  }
+
+  const nodes: Node[] = pg.nodes.map((n) => ({
+    id: n.id,
+    data: { label: `${n.node_type}\n${n.identifier}`, graphNode: n },
+    position: posMap[n.id] ?? { x: 0, y: 0 },
+    style: {
+      background: nodeColor(n.node_type),
+      color: "#000",
+      border: n.node_type === "Service" ? "2px solid var(--border)" : "1px solid var(--border)",
+      borderRadius: 8,
+      padding: n.node_type === "Service" ? "8px 12px" : "6px 10px",
+      fontSize: 11,
+      whiteSpace: "pre-line",
+      minWidth: n.node_type === "Service" ? 100 : 80,
+      fontWeight: n.node_type === "Service" ? 700 : 400,
+    },
+  }));
+
+  const edges: Edge[] = pg.edges.map((e) => ({
+    id: e.id,
+    source: e.source_id,
+    target: e.target_id,
+    label: e.edge_type,
+    style: {
+      stroke: `rgba(255,255,255,${0.15 + e.confidence * 0.5})`,
+      strokeWidth: Math.max(1, Math.round(e.confidence * 3)),
+    },
+    labelStyle: { fill: "var(--muted)", fontSize: 9 },
+    labelBgStyle: { fill: "var(--surface)" },
+  }));
+
+  return { nodes, edges };
+}
+
 interface Props {
-  result: TraversalResult | undefined;
+  result?: TraversalResult;
+  projectGraph?: ProjectGraphResult;
   isLoading: boolean;
   isError: boolean;
   onNodeSelect: (node: TraversalNode | null) => void;
 }
 
-export function GraphCanvas({ result, isLoading, isError, onNodeSelect }: Props) {
+export function GraphCanvas({ result, projectGraph, isLoading, isError, onNodeSelect }: Props) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
   useEffect(() => {
-    if (!result) {
+    if (projectGraph) {
+      const { nodes: n, edges: e } = buildProjectGraph(projectGraph);
+      setNodes(n);
+      setEdges(e);
+    } else if (result) {
+      const queryNodeId = `${result.query_node.type}:${result.query_node.identifier}`;
+      const { nodes: n, edges: e } = buildTraversalGraph(result, queryNodeId);
+      setNodes(n);
+      setEdges(e);
+    } else {
       setNodes([]);
       setEdges([]);
-      return;
     }
-    const queryNodeId = `${result.query_node.type}:${result.query_node.identifier}`;
-    const { nodes: n, edges: e } = buildGraph(result, queryNodeId);
-    setNodes(n);
-    setEdges(e);
-  }, [result, setNodes, setEdges]);
+  }, [result, projectGraph, setNodes, setEdges]);
 
   const onNodeClick: NodeMouseHandler<Node> = useCallback(
     (_, node) => {
       const tn = node.data.traversalNode as TraversalNode | undefined;
-      onNodeSelect(tn ?? null);
+      if (tn) {
+        onNodeSelect(tn);
+        return;
+      }
+      const gn = node.data.graphNode as GraphNode | undefined;
+      if (gn) {
+        onNodeSelect({
+          node_type: gn.node_type,
+          identifier: gn.identifier,
+          properties: gn.properties,
+          path: [],
+        });
+        return;
+      }
+      onNodeSelect(null);
     },
     [onNodeSelect],
   );
+
+  const totalNodes = projectGraph?.node_count ?? result?.total_nodes_traversed;
+  const totalEdgesBelowThreshold = result?.edges_below_threshold ?? 0;
 
   if (isLoading) {
     return (
@@ -153,7 +235,7 @@ export function GraphCanvas({ result, isLoading, isError, onNodeSelect }: Props)
     );
   }
 
-  if (!result) {
+  if (!result && !projectGraph) {
     return (
       <div style={{ display: "flex", alignItems: "center", justifyContent: "center", flex: 1, color: "var(--muted)", fontSize: 13 }}>
         Submit a query above to explore the graph.
@@ -184,22 +266,24 @@ export function GraphCanvas({ result, isLoading, isError, onNodeSelect }: Props)
           style={{ background: "var(--surface)" }}
         />
       </ReactFlow>
-      <div
-        style={{
-          position: "absolute",
-          top: 10,
-          right: 10,
-          fontSize: 11,
-          color: "var(--muted)",
-          background: "rgba(0,0,0,0.7)",
-          borderRadius: 4,
-          padding: "3px 8px",
-        }}
-      >
-        {result.total_nodes_traversed} node{result.total_nodes_traversed !== 1 ? "s" : ""}
-        {result.edges_below_threshold > 0 &&
-          ` · ${result.edges_below_threshold} low-conf hidden`}
-      </div>
+      {totalNodes !== undefined && (
+        <div
+          style={{
+            position: "absolute",
+            top: 10,
+            right: 10,
+            fontSize: 11,
+            color: "var(--muted)",
+            background: "rgba(0,0,0,0.7)",
+            borderRadius: 4,
+            padding: "3px 8px",
+          }}
+        >
+          {totalNodes} node{totalNodes !== 1 ? "s" : ""}
+          {totalEdgesBelowThreshold > 0 &&
+            ` · ${totalEdgesBelowThreshold} low-conf hidden`}
+        </div>
+      )}
     </div>
   );
 }

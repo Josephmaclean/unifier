@@ -74,3 +74,30 @@ export interface ProjectHealthStatus {
   status: "healthy" | "degraded" | "unknown";
   status_code: number | null;
 }
+
+export type ProjectGraphView = "overview" | "dependencies" | "classes" | "functions" | "infra";
+
+export interface GraphNode {
+  id: string;
+  node_type: string;
+  identifier: string;
+  properties: Record<string, unknown>;
+}
+
+export interface GraphEdge {
+  id: string;
+  source_id: string;
+  target_id: string;
+  edge_type: string;
+  confidence: number;
+  source: string;
+}
+
+export interface ProjectGraphResult {
+  view: string;
+  project: string;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  node_count: number;
+  edge_count: number;
+}

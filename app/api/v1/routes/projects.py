@@ -5,6 +5,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.db import Graph
+from app.repository.graph_views import ProjectGraphResult
+from app.repository.graph_views import get_project_graph as _get_project_graph
 from app.repository.projects import (
     ProjectDetail,
     ProjectSummary,
@@ -32,6 +34,24 @@ async def get_project_detail(name: str, graph: Graph) -> ProjectDetail:
     if project is None:
         raise HTTPException(status_code=404, detail=f"Project '{name}' not found")
     return project
+
+
+_VALID_VIEWS = {"overview", "dependencies", "classes", "functions", "infra"}
+
+
+@router.get("/{name}/graph/{view}", response_model=ProjectGraphResult)
+async def get_project_graph_view(
+    name: str, view: str, graph: Graph
+) -> ProjectGraphResult:
+    if view not in _VALID_VIEWS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown view '{view}'. Valid: {sorted(_VALID_VIEWS)}",
+        )
+    project = get_project(graph, name)
+    if project is None:
+        raise HTTPException(status_code=404, detail=f"Project '{name}' not found")
+    return _get_project_graph(graph, name, view)
 
 
 @router.get("/{name}/health", response_model=list[HealthStatus])

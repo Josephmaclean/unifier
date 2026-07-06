@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import type {
   HealthStatus,
   ProjectDetail,
+  ProjectGraphResult,
+  ProjectGraphView,
   ProjectHealthStatus,
   ProjectSummary,
   TraversalResult,
@@ -64,6 +66,18 @@ export function useProject(name: string) {
     queryKey: ["project", name],
     queryFn: () => fetchJson<ProjectDetail>(`/api/v1/projects/${encodeURIComponent(name)}`),
     enabled: Boolean(name),
+  });
+}
+
+export function useProjectGraph(name: string, view: ProjectGraphView | null) {
+  return useQuery<ProjectGraphResult>({
+    queryKey: ["project-graph", name, view],
+    queryFn: () =>
+      fetchJson<ProjectGraphResult>(
+        `/api/v1/projects/${encodeURIComponent(name)}/graph/${view}`,
+      ),
+    enabled: Boolean(name && view),
+    staleTime: 60_000,
   });
 }
 

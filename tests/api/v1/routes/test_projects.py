@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.db import get_graph
 from app.main import app
+from app.repository.graph_views import GraphEdge, GraphNode, ProjectGraphResult
 from app.repository.projects import (
     ProjectDetail,
     ProjectStats,
@@ -135,4 +136,54 @@ class TestProjectHealth:
         graph = _mock_graph()
         with patch("app.api.v1.routes.projects.get_project", return_value=None):
             resp = _client(graph).get("/api/v1/projects/missing/health")
+        assert resp.status_code == 404
+
+
+def _pg(view: str = "classes") -> ProjectGraphResult:
+    return ProjectGraphResult(
+        view=view,
+        project="unifier",
+        nodes=[
+            GraphNode(
+                id="Service:unifier:1", node_type="Service", identifier="unifier"
+            ),
+            GraphNode(id="Class:Loader:2", node_type="Class", identifier="Loader"),
+        ],
+        edges=[
+            GraphEdge(
+                id="10",
+                source_id="Service:unifier:1",
+                target_id="Class:Loader:2",
+                edge_type="DEFINES_CLASS",
+            )
+        ],
+        node_count=2,
+        edge_count=1,
+    )
+
+
+class TestProjectGraphView:
+    def test_returns_graph_result(self) -> None:
+        graph = _mock_graph()
+        with (
+            patch("app.api.v1.routes.projects.get_project", return_value=_detail()),
+            patch("app.api.v1.routes.projects._get_project_graph", return_value=_pg()),
+        ):
+            resp = _client(graph).get("/api/v1/projects/unifier/graph/classes")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["view"] == "classes"
+        assert data["node_count"] == 2
+        assert data["edge_count"] == 1
+
+    def test_invalid_view_returns_400(self) -> None:
+        graph = _mock_graph()
+        with patch("app.api.v1.routes.projects.get_project", return_value=_detail()):
+            resp = _client(graph).get("/api/v1/projects/unifier/graph/unknown")
+        assert resp.status_code == 400
+
+    def test_404_when_project_missing(self) -> None:
+        graph = _mock_graph()
+        with patch("app.api.v1.routes.projects.get_project", return_value=None):
+            resp = _client(graph).get("/api/v1/projects/missing/graph/classes")
         assert resp.status_code == 404
