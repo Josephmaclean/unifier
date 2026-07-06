@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { useBlastRadius, useDependencies, useProjectGraph } from "../api/hooks";
+import { useBlastRadius, useDependencies, useProject, useProjectGraph } from "../api/hooks";
 import type { ProjectGraphView, QueryMode, TraversalNode } from "../api/types";
+import type { LayoutMode } from "./GraphCanvas";
 import { GraphCanvas } from "./GraphCanvas";
 import { NodeInspector } from "./NodeInspector";
 import { QueryBar } from "./QueryBar";
@@ -41,6 +42,7 @@ const BTN_INACTIVE: React.CSSProperties = {
 
 export function GraphTab({ projectName }: GraphTabProps) {
   const [activeView, setActiveView] = useState<ActiveView>("dependencies");
+  const [layout, setLayout] = useState<LayoutMode>("tree");
   const [customParams, setCustomParams] = useState({
     mode: "dependencies" as QueryMode,
     nodeType: "Service",
@@ -48,6 +50,9 @@ export function GraphTab({ projectName }: GraphTabProps) {
     depth: 3,
   });
   const [selected, setSelected] = useState<TraversalNode | null>(null);
+
+  const { data: projectDetail } = useProject(projectName);
+  const repoUrl = projectDetail?.repositories?.[0]?.url ?? null;
 
   const isCustom = activeView === "custom";
   const presetView: ProjectGraphView | null = isCustom ? null : activeView;
@@ -72,15 +77,11 @@ export function GraphTab({ projectName }: GraphTabProps) {
     : undefined;
 
   const isLoading = isCustom
-    ? customParams.mode === "blast-radius"
-      ? blastQuery.isLoading
-      : depsQuery.isLoading
+    ? customParams.mode === "blast-radius" ? blastQuery.isLoading : depsQuery.isLoading
     : projectGraph.isLoading;
 
   const isError = isCustom
-    ? customParams.mode === "blast-radius"
-      ? blastQuery.isError
-      : depsQuery.isError
+    ? customParams.mode === "blast-radius" ? blastQuery.isError : depsQuery.isError
     : projectGraph.isError;
 
   function handleCustomQuery(m: QueryMode, nt: string, id: string, d: number) {
@@ -91,23 +92,8 @@ export function GraphTab({ projectName }: GraphTabProps) {
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, overflow: "hidden" }}>
       {/* View selector */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 2,
-          padding: "12px 24px",
-          borderBottom: "1px solid var(--border)",
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            border: "1px solid var(--border)",
-            borderRadius: 6,
-            overflow: "hidden",
-          }}
-        >
+      <div style={{ display: "flex", alignItems: "center", gap: 2, padding: "12px 24px", borderBottom: "1px solid var(--border)" }}>
+        <div style={{ display: "flex", border: "1px solid var(--border)", borderRadius: 6, overflow: "hidden" }}>
           {VIEWS.map((v) => (
             <button
               key={v.id}
@@ -121,7 +107,7 @@ export function GraphTab({ projectName }: GraphTabProps) {
         </div>
       </div>
 
-      {/* Custom query bar (only when Custom is selected) */}
+      {/* Custom query bar */}
       {isCustom && (
         <div style={{ padding: "12px 24px", borderBottom: "1px solid var(--border)" }}>
           <QueryBar
@@ -142,10 +128,12 @@ export function GraphTab({ projectName }: GraphTabProps) {
             projectGraph={isCustom ? undefined : projectGraph.data}
             isLoading={isLoading}
             isError={isError}
+            layout={layout}
+            onLayoutChange={setLayout}
             onNodeSelect={setSelected}
           />
         </div>
-        <NodeInspector node={selected} />
+        <NodeInspector node={selected} repoUrl={repoUrl} projectName={projectName} />
       </div>
     </div>
   );

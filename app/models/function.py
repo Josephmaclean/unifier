@@ -11,5 +11,6 @@ class FunctionNode:
     line_start: int
     line_end: int
     signature: str | None = None
+    class_name: str | None = None
     embedding: list[float] | None = None
     calls: List["FunctionNode"] = relationship("CALLS", direction="OUTGOING")

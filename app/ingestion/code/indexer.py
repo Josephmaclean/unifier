@@ -124,6 +124,7 @@ class CodeIndexer:
                     line_start=fn_data.line_start,
                     line_end=fn_data.line_end,
                     signature=fn_data.signature,
+                    class_name=fn_data.class_name or None,
                 )
                 self._create(self._function_repo, fn)
                 func_map[fn_data.qualified_name] = fn

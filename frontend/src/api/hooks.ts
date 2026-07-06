@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type {
+  CallerInfo,
   HealthStatus,
   ProjectDetail,
   ProjectGraphResult,
@@ -66,6 +67,18 @@ export function useProject(name: string) {
     queryKey: ["project", name],
     queryFn: () => fetchJson<ProjectDetail>(`/api/v1/projects/${encodeURIComponent(name)}`),
     enabled: Boolean(name),
+  });
+}
+
+export function useCallers(identifier: string, file: string) {
+  return useQuery<CallerInfo[]>({
+    queryKey: ["callers", identifier, file],
+    queryFn: () =>
+      fetchJson<CallerInfo[]>(
+        `/api/v1/graph/callers?identifier=${encodeURIComponent(identifier)}&file=${encodeURIComponent(file)}`,
+      ),
+    enabled: Boolean(identifier && file),
+    staleTime: 60_000,
   });
 }
 

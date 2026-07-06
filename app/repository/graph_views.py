@@ -65,11 +65,8 @@ def _view_query(view: str) -> str:
             "RETURN s, sf, m, mc, c, hf, f LIMIT 500"
         )
     if view == "functions":
-        return (
-            "MATCH (s:Service {name: $name})-[sf:HAS_FILE]->(m:Module)"
-            "-[mf:DEFINES_FUNCTION]->(f:Function) "
-            "OPTIONAL MATCH (f)-[fc:CALLS]->(g:Function) "
-            "RETURN s, sf, m, mf, f, fc, g LIMIT 200"
+        raise ValueError(
+            "functions view uses _get_functions_graph(), not _view_query()"
         )
     if view == "infra":
         return (
@@ -140,9 +137,43 @@ def _collect_edges(
     return edges_seen
 
 
+_Q_STANDALONE = (
+    "MATCH (s:Service {name: $name})-[sf:HAS_FILE]->(m:Module)"
+    "-[mf:DEFINES_FUNCTION]->(f:Function) "
+    "OPTIONAL MATCH (f)-[fc:CALLS]->(g:Function) "
+    "RETURN s, sf, m, mf, f, fc, g LIMIT 200"
+)
+_Q_METHODS = (
+    "MATCH (s:Service {name: $name})-[sf:HAS_FILE]->(m:Module)"
+    "-[mc:DEFINES_CLASS]->(c:Class)-[hf:HAS_FUNCTION]->(f:Function) "
+    "OPTIONAL MATCH (f)-[fc:CALLS]->(g:Function) "
+    "RETURN s, sf, m, mc, c, hf, f, fc, g LIMIT 200"
+)
+
+
+def _get_functions_graph(graph: falkordb.Graph, name: str) -> ProjectGraphResult:
+    r1 = graph.query(_Q_STANDALONE, {"name": name})
+    r2 = graph.query(_Q_METHODS, {"name": name})
+    rows = r1.result_set + r2.result_set
+    nodes_seen, db_id_to_node_id = _collect_nodes(rows)
+    edges_seen = _collect_edges(rows, db_id_to_node_id)
+    nodes = list(nodes_seen.values())
+    edges = list(edges_seen.values())
+    return ProjectGraphResult(
+        view="functions",
+        project=name,
+        nodes=nodes,
+        edges=edges,
+        node_count=len(nodes),
+        edge_count=len(edges),
+    )
+
+
 def get_project_graph(
     graph: falkordb.Graph, name: str, view: str
 ) -> ProjectGraphResult:
+    if view == "functions":
+        return _get_functions_graph(graph, name)
     cypher = _view_query(view)
     result = graph.query(cypher, {"name": name})
     rows = result.result_set

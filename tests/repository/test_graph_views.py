@@ -6,6 +6,8 @@ import pytest
 
 from app.repository.graph_views import (
     ProjectGraphResult,
+    _Q_METHODS,
+    _Q_STANDALONE,
     _view_query,
     get_project_graph,
 )
@@ -55,9 +57,15 @@ class TestViewQuery:
         q = _view_query("classes")
         assert "DEFINES_CLASS" in q
 
-    def test_functions_query_uses_defines_function(self) -> None:
-        q = _view_query("functions")
-        assert "DEFINES_FUNCTION" in q
+    def test_functions_raises_value_error(self) -> None:
+        with pytest.raises(ValueError, match="functions view"):
+            _view_query("functions")
+
+    def test_functions_standalone_query_uses_defines_function(self) -> None:
+        assert "DEFINES_FUNCTION" in _Q_STANDALONE
+
+    def test_functions_methods_query_uses_has_function(self) -> None:
+        assert "HAS_FUNCTION" in _Q_METHODS
 
     def test_dependencies_query_uses_depends_on(self) -> None:
         q = _view_query("dependencies")

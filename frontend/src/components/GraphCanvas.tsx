@@ -4,6 +4,7 @@ import {
   Background,
   Controls,
   MiniMap,
+  Panel,
   useNodesState,
   useEdgesState,
   type Node,
@@ -13,6 +14,9 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import type { GraphNode, ProjectGraphResult, TraversalNode, TraversalResult } from "../api/types";
+import { applyDagreLayout } from "../utils/layout";
+
+export type LayoutMode = "circular" | "tree";
 
 const NODE_COLOR: Record<string, string> = {
   Service: "#ffffff",
@@ -39,6 +43,20 @@ const NODE_DEPTH: Record<string, number> = {
   Column: 3, Vulnerability: 2,
 };
 
+function nodeStyle(type: string, isRoot = false): React.CSSProperties {
+  return {
+    background: nodeColor(type),
+    color: "#000",
+    border: isRoot ? "2px solid var(--border)" : "1px solid var(--border)",
+    borderRadius: 8,
+    padding: isRoot ? "8px 12px" : "6px 10px",
+    fontSize: 11,
+    whiteSpace: "pre-line" as const,
+    minWidth: isRoot ? 100 : 80,
+    fontWeight: isRoot ? 700 : 400,
+  };
+}
+
 function buildTraversalGraph(
   result: TraversalResult,
   queryNodeId: string,
@@ -51,17 +69,7 @@ function buildTraversalGraph(
     id: queryNodeId,
     data: { label: `${result.query_node.type}\n${result.query_node.identifier}` },
     position: { x: 0, y: 0 },
-    style: {
-      background: nodeColor(result.query_node.type),
-      color: "#000",
-      border: "2px solid var(--border)",
-      borderRadius: 8,
-      padding: "8px 12px",
-      fontSize: 11,
-      whiteSpace: "pre-line",
-      minWidth: 100,
-      fontWeight: 700,
-    },
+    style: nodeStyle(result.query_node.type, true),
   });
   seen.add(queryNodeId);
 
@@ -74,27 +82,14 @@ function buildTraversalGraph(
       nodes.push({
         id: nid,
         data: { label: `${n.node_type}\n${n.identifier}`, traversalNode: n },
-        position: {
-          x: Math.cos(angle) * radius,
-          y: Math.sin(angle) * radius,
-        },
-        style: {
-          background: nodeColor(n.node_type),
-          color: "#000",
-          border: "1px solid var(--border)",
-          borderRadius: 8,
-          padding: "6px 10px",
-          fontSize: 11,
-          whiteSpace: "pre-line",
-          minWidth: 80,
-        },
+        position: { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius },
+        style: nodeStyle(n.node_type),
       });
       seen.add(nid);
     }
 
     if (n.path.length > 0) {
       const lastEdge = n.path[n.path.length - 1];
-      const strokeWidth = Math.max(1, Math.round(lastEdge.confidence * 3));
       edges.push({
         id: `e-${queryNodeId}-${nid}`,
         source: queryNodeId,
@@ -102,7 +97,7 @@ function buildTraversalGraph(
         label: lastEdge.edge_type,
         style: {
           stroke: `rgba(255,255,255,${0.15 + lastEdge.confidence * 0.5})`,
-          strokeWidth,
+          strokeWidth: Math.max(1, Math.round(lastEdge.confidence * 3)),
         },
         labelStyle: { fill: "var(--muted)", fontSize: 9 },
         labelBgStyle: { fill: "var(--surface)" },
@@ -126,10 +121,7 @@ function buildProjectGraph(pg: ProjectGraphResult): { nodes: Node[]; edges: Edge
     const radius = depth * 260 + 120;
     group.forEach((n, i) => {
       const angle = (i / Math.max(group.length, 1)) * 2 * Math.PI - Math.PI / 2;
-      posMap[n.id] = {
-        x: Math.cos(angle) * radius,
-        y: Math.sin(angle) * radius,
-      };
+      posMap[n.id] = { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
     });
   }
 
@@ -137,17 +129,7 @@ function buildProjectGraph(pg: ProjectGraphResult): { nodes: Node[]; edges: Edge
     id: n.id,
     data: { label: `${n.node_type}\n${n.identifier}`, graphNode: n },
     position: posMap[n.id] ?? { x: 0, y: 0 },
-    style: {
-      background: nodeColor(n.node_type),
-      color: "#000",
-      border: n.node_type === "Service" ? "2px solid var(--border)" : "1px solid var(--border)",
-      borderRadius: 8,
-      padding: n.node_type === "Service" ? "8px 12px" : "6px 10px",
-      fontSize: 11,
-      whiteSpace: "pre-line",
-      minWidth: n.node_type === "Service" ? 100 : 80,
-      fontWeight: n.node_type === "Service" ? 700 : 400,
-    },
+    style: nodeStyle(n.node_type, n.node_type === "Service"),
   }));
 
   const edges: Edge[] = pg.edges.map((e) => ({
@@ -166,41 +148,70 @@ function buildProjectGraph(pg: ProjectGraphResult): { nodes: Node[]; edges: Edge
   return { nodes, edges };
 }
 
+const BTN_ACTIVE: React.CSSProperties = {
+  background: "var(--accent)",
+  color: "var(--bg)",
+  padding: "3px 10px",
+  border: "none",
+  fontSize: 11,
+  fontWeight: 600,
+  cursor: "pointer",
+};
+
+const BTN_INACTIVE: React.CSSProperties = {
+  background: "var(--surface)",
+  color: "var(--muted)",
+  padding: "3px 10px",
+  border: "none",
+  fontSize: 11,
+  cursor: "pointer",
+};
+
 interface Props {
   result?: TraversalResult;
   projectGraph?: ProjectGraphResult;
   isLoading: boolean;
   isError: boolean;
+  layout: LayoutMode;
+  onLayoutChange: (l: LayoutMode) => void;
   onNodeSelect: (node: TraversalNode | null) => void;
 }
 
-export function GraphCanvas({ result, projectGraph, isLoading, isError, onNodeSelect }: Props) {
+export function GraphCanvas({
+  result,
+  projectGraph,
+  isLoading,
+  isError,
+  layout,
+  onLayoutChange,
+  onNodeSelect,
+}: Props) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
   useEffect(() => {
+    let n: Node[] = [];
+    let e: Edge[] = [];
+
     if (projectGraph) {
-      const { nodes: n, edges: e } = buildProjectGraph(projectGraph);
-      setNodes(n);
-      setEdges(e);
+      ({ nodes: n, edges: e } = buildProjectGraph(projectGraph));
     } else if (result) {
       const queryNodeId = `${result.query_node.type}:${result.query_node.identifier}`;
-      const { nodes: n, edges: e } = buildTraversalGraph(result, queryNodeId);
-      setNodes(n);
-      setEdges(e);
-    } else {
-      setNodes([]);
-      setEdges([]);
+      ({ nodes: n, edges: e } = buildTraversalGraph(result, queryNodeId));
     }
-  }, [result, projectGraph, setNodes, setEdges]);
+
+    if (layout === "tree" && n.length > 0) {
+      n = applyDagreLayout(n, e);
+    }
+
+    setNodes(n);
+    setEdges(e);
+  }, [result, projectGraph, layout, setNodes, setEdges]);
 
   const onNodeClick: NodeMouseHandler<Node> = useCallback(
     (_, node) => {
       const tn = node.data.traversalNode as TraversalNode | undefined;
-      if (tn) {
-        onNodeSelect(tn);
-        return;
-      }
+      if (tn) { onNodeSelect(tn); return; }
       const gn = node.data.graphNode as GraphNode | undefined;
       if (gn) {
         onNodeSelect({
@@ -217,7 +228,7 @@ export function GraphCanvas({ result, projectGraph, isLoading, isError, onNodeSe
   );
 
   const totalNodes = projectGraph?.node_count ?? result?.total_nodes_traversed;
-  const totalEdgesBelowThreshold = result?.edges_below_threshold ?? 0;
+  const belowThreshold = result?.edges_below_threshold ?? 0;
 
   if (isLoading) {
     return (
@@ -258,30 +269,23 @@ export function GraphCanvas({ result, projectGraph, isLoading, isError, onNodeSe
         <Background variant={BackgroundVariant.Dots} gap={24} color="#222" />
         <Controls />
         <MiniMap
-          nodeColor={(n) => {
-            const label = (n.data?.label as string) ?? "";
-            const type = label.split("\n")[0] ?? "Unknown";
-            return nodeColor(type);
-          }}
+          nodeColor={(n) => nodeColor((n.data?.label as string ?? "").split("\n")[0] ?? "Unknown")}
           style={{ background: "var(--surface)" }}
         />
+        <Panel position="top-left">
+          <div style={{ display: "flex", border: "1px solid var(--border)", borderRadius: 4, overflow: "hidden" }}>
+            {(["tree", "circular"] as LayoutMode[]).map((l) => (
+              <button key={l} type="button" onClick={() => onLayoutChange(l)} style={layout === l ? BTN_ACTIVE : BTN_INACTIVE}>
+                {l === "tree" ? "⊞ Tree" : "○ Circular"}
+              </button>
+            ))}
+          </div>
+        </Panel>
       </ReactFlow>
       {totalNodes !== undefined && (
-        <div
-          style={{
-            position: "absolute",
-            top: 10,
-            right: 10,
-            fontSize: 11,
-            color: "var(--muted)",
-            background: "rgba(0,0,0,0.7)",
-            borderRadius: 4,
-            padding: "3px 8px",
-          }}
-        >
+        <div style={{ position: "absolute", top: 10, right: 10, fontSize: 11, color: "var(--muted)", background: "rgba(0,0,0,0.7)", borderRadius: 4, padding: "3px 8px" }}>
           {totalNodes} node{totalNodes !== 1 ? "s" : ""}
-          {totalEdgesBelowThreshold > 0 &&
-            ` · ${totalEdgesBelowThreshold} low-conf hidden`}
+          {belowThreshold > 0 && ` · ${belowThreshold} low-conf hidden`}
         </div>
       )}
     </div>

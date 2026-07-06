@@ -101,3 +101,10 @@ export interface ProjectGraphResult {
   node_count: number;
   edge_count: number;
 }
+
+export interface CallerInfo {
+  name: string;
+  file: string;
+  line_start: number;
+  class_name: string | null;
+}
