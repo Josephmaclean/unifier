@@ -119,7 +119,7 @@ def _get_stats(graph: falkordb.Graph, service_name: str) -> ProjectStats:
         stats.vuln_count = int(row[1] or 0)
 
     func_result = graph.query(
-        "MATCH (s:Service {name: $name})-[:HAS_FILE]->(m:Module)<-[:DEFINED_IN]-(f:Function) "
+        "MATCH (s:Service {name: $name})-[:HAS_FILE]->(m:Module)-[:DEFINES_FUNCTION]->(f:Function) "
         "RETURN count(DISTINCT f), count(DISTINCT m)",
         {"name": service_name},
     )

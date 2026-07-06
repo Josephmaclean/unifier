@@ -1,7 +1,6 @@
 from app.models.edges.affects import AffectsEdge
 from app.models.edges.base import BaseEdge, EdgeSource, EdgeType
 from app.models.edges.calls import CallsEdge
-from app.models.edges.defined_in import DefinedInEdge
 from app.models.edges.defines_class import DefinesClassEdge
 from app.models.edges.defines_function import DefinesFunctionEdge
 from app.models.edges.depends_on import DependsOnEdge
@@ -20,7 +19,6 @@ __all__ = [
     "AffectsEdge",
     "BaseEdge",
     "CallsEdge",
-    "DefinedInEdge",
     "DefinesClassEdge",
     "DefinesFunctionEdge",
     "DependsOnEdge",

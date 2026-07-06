@@ -72,8 +72,9 @@ catalog.yaml (human-declared ground truth)
 |----------------|------------------------|-----------------|-----------------------------------------------|
 | calls          | Function → Function    | Tree-sitter     | Static call graph                             |
 | imports        | Module → Module        | Tree-sitter     | Import/require                                |
-| contains       | Class → Function       | Tree-sitter     | Method belongs to class                       |
-| defined_in     | Function → Module      | Tree-sitter     | Function lives in this file                   |
+| has_function   | Class → Function       | Tree-sitter     | Method belongs to class                       |
+| defines_class  | Module → Class         | Tree-sitter     | Module declares this class                    |
+| defines_function | Module → Function    | Tree-sitter     | Module declares this standalone function      |
 | depends_on     | Service → Library      | Lockfile        | Direct or transitive dependency               |
 | queries        | Function → Table       | Static analysis | Function contains SQL/ORM call hitting table  |
 | uses           | Service → Resource     | Static analysis | Code makes SDK call to this resource          |
@@ -158,7 +159,7 @@ identifiers:
 - Parse every source file with the Tree-sitter grammar matching `catalog.language`
 - Extract: functions, classes, modules, import statements, call expressions
 - Build nodes: Function, Class, Module
-- Build edges: `calls`, `imports`, `contains`, `defined_in`
+- Build edges: `calls`, `imports`, `has_file`, `defines_class`, `defines_function`, `has_function`
 - All edges tagged `source: static, confidence: 1.0`
 
 **SDK/DB Call Detection (within the same pass):**
@@ -647,6 +648,304 @@ frontend/src/
 
 ---
 
+---
+
+## Phase 13 — Graph Preset Views (Auto-load + View Switcher)
+
+### Problem
+
+The Graph tab opens to a blank canvas. The user must know which node type and identifier to type before anything renders. Without preset views, there is no guided starting point for exploring a project's code structure or dependencies.
+
+### Objective
+
+When the Graph tab opens, it automatically loads the project's **full dependency graph** (no user input required). A row of preset buttons lets the user switch to a focused view: Dependencies, Classes, Functions, or Infrastructure. The custom QueryBar remains available for ad-hoc exploration.
+
+---
+
+### 13.1 New Backend: Project Graph Views
+
+#### Response type (`app/repository/graph_views.py`)
+
+```python
+@dataclass
+class GraphNode:
+    id: str           # unique stable key, e.g. "Class:PaymentService"
+    node_type: str
+    identifier: str
+    properties: dict[str, Any]
+
+@dataclass
+class GraphEdge:
+    id: str           # "source_id→target_id→edge_type"
+    source_id: str
+    target_id: str
+    edge_type: str
+    confidence: float
+    source: str       # "static" | "runtime" | "declared" | "scanner"
+
+@dataclass
+class ProjectGraphResult:
+    view: str                     # "overview" | "dependencies" | "classes" | "functions" | "infra"
+    project: str
+    nodes: list[GraphNode]
+    edges: list[GraphEdge]
+    node_count: int
+    edge_count: int
+```
+
+#### New endpoints (`app/api/v1/routes/projects.py`)
+
+| Method | Path | Query | Description |
+|--------|------|-------|-------------|
+| `GET` | `/api/v1/projects/{name}/graph/overview` | — | Service + all directly connected Modules, Libraries, Resources (depth 2) |
+| `GET` | `/api/v1/projects/{name}/graph/dependencies` | — | Service → Library nodes, confidence-coloured by vuln status |
+| `GET` | `/api/v1/projects/{name}/graph/classes` | — | Class nodes + CONTAINS → Function edges, grouped by Module |
+| `GET` | `/api/v1/projects/{name}/graph/functions` | — | Function nodes + CALLS edges, limited to 200 nodes |
+| `GET` | `/api/v1/projects/{name}/graph/infra` | — | Resource + TerraformRes + PROVISIONS/OWNS edges |
+
+#### Cypher queries per view
+
+**overview** — forward traversal from Service, depth 2:
+```cypher
+MATCH path = (s:Service {name: $name})-[*1..2]->(n)
+WHERE ALL(r IN relationships(path) WHERE r.confidence >= 0.5)
+RETURN n, relationships(path) AS rels, labels(n) AS node_labels
+LIMIT 300
+```
+
+**dependencies** — Service → Library only:
+```cypher
+MATCH (s:Service {name: $name})-[e:DEPENDS_ON]->(l:Library)
+RETURN s, e, l
+```
+
+**classes** — Classes + their methods:
+```cypher
+MATCH (s:Service {name: $name})-[:HAS_FILE]->(m:Module)-[:DEFINES_CLASS]->(c:Class)
+OPTIONAL MATCH (c)-[e:HAS_FUNCTION]->(f:Function)
+RETURN c, m, e, f
+```
+
+**functions** — Function nodes + CALLS edges:
+```cypher
+MATCH (s:Service {name: $name})-[:HAS_FILE]->(m:Module)-[:DEFINES_FUNCTION]->(f:Function)
+OPTIONAL MATCH (f)-[e:CALLS]->(g:Function)
+RETURN f, m, e, g
+LIMIT 200
+```
+
+**infra** — Resources + Terraform:
+```cypher
+MATCH (s:Service {name: $name})-[e:OWNS]->(r:Resource)
+OPTIONAL MATCH (tf:TerraformRes)-[p:PROVISIONS]->(r)
+RETURN s, e, r, tf, p
+```
+
+---
+
+### 13.2 Frontend Changes
+
+#### GraphTab behaviour
+
+- **On mount**: auto-fetch `overview` view (no user input needed)
+- **View buttons**: `[ Overview ] [ Dependencies ] [ Classes ] [ Functions ] [ Infrastructure ]` — clicking switches the active view and re-fetches
+- **Active view** persists in URL: `/projects/:name/graph?view=classes` (URL search param, not a new route)
+- **QueryBar**: collapsed by default, expandable via "Custom query" toggle — used for ad-hoc node+identifier queries as before
+
+#### New hook
+
+```typescript
+function useProjectGraph(name: string, view: ProjectGraphView) {
+  return useQuery<ProjectGraphResult>({
+    queryKey: ["project-graph", name, view],
+    queryFn: () => fetchJson(`/api/v1/projects/${name}/graph/${view}`),
+    enabled: Boolean(name),
+    staleTime: 60_000,
+  });
+}
+```
+
+#### New `buildProjectGraph()` function
+
+Converts `ProjectGraphResult` → React Flow `{ nodes, edges }`. Node colour based on `node_type` (same mapping as existing `GraphCanvas`). Edge stroke width by confidence.
+
+#### Updated `GraphCanvas` props
+
+```typescript
+interface Props {
+  // existing: traversal result
+  result?: TraversalResult;
+  // new: project view result (one or the other, not both)
+  projectGraph?: ProjectGraphResult;
+  isLoading: boolean;
+  isError: boolean;
+  onNodeSelect: (node: TraversalNode | null) => void;
+}
+```
+
+---
+
+### 13.3 File Changes
+
+#### Backend
+```
+app/repository/graph_views.py          # new — Cypher queries for each view
+app/api/v1/routes/projects.py          # add 5 new graph view endpoints
+```
+
+#### Frontend
+```
+frontend/src/api/types.ts              # add GraphNode, GraphEdge, ProjectGraphResult, ProjectGraphView
+frontend/src/api/hooks.ts              # add useProjectGraph hook
+frontend/src/components/GraphTab.tsx   # view buttons, auto-load, QueryBar toggle
+frontend/src/components/GraphCanvas.tsx# accept projectGraph prop, new buildProjectGraph()
+```
+
+---
+
+### 13.4 Testing
+
+#### Backend (pytest)
+- `tests/repository/test_graph_views.py` — each view query returns correct shape; empty project returns empty result
+- `tests/api/v1/routes/test_projects.py` — 5 new graph endpoint tests (200 + correct view name in response)
+
+#### Frontend (Vitest)
+- `src/test/hooks.test.ts` — `useProjectGraph` fetches each view; disabled when name empty
+
+---
+
+---
+
+## Phase 14 — RepoNode: URL as Primary Key for Cross-Project Linking
+
+### Problem
+
+Repo URLs are currently stored as a plain string property on `ServiceNode`. This means:
+- Two projects that both reference `https://github.com/org/payments` create no shared graph structure — there is no way to query "which projects use this repo?"
+- Cross-project impact analysis (e.g. "if I change this repo, who is affected?") is impossible without scanning every service's properties
+
+### Objective
+
+Promote each repo URL to a first-class `RepoNode` in the graph, indexed by URL as its primary key. Services declare repos they own or depend on via typed edges. When two projects share a repo URL, they both point to the **same** `RepoNode` — enabling cross-project blast-radius queries.
+
+---
+
+### 14.1 New Graph Node: `RepoNode`
+
+```python
+@node("Repo")
+class RepoNode:
+    id: int | None = None
+    url: str = indexed()      # PRIMARY KEY — unique, indexed
+    name: str = ""            # derived: last path segment of URL (e.g. "payments")
+    type: str = ""            # "backend" | "frontend" | "infrastructure" | etc.
+    state: str | None = None  # tfstate path/URI, infra repos only
+```
+
+**Uniqueness guarantee:** before creating a `RepoNode`, always `MERGE ON url`. If the URL already exists, return the existing node and add an edge from the new project — never create a duplicate.
+
+### 14.2 New Edge: `USES_REPO`
+
+```
+(Service)-[:USES_REPO {type: "backend", confidence: 1.0, source: "declared"}]->(Repo)
+```
+
+The `type` property on the edge records whether this project owns the repo as a `backend`, `frontend`, `infrastructure`, etc. — the same values from `RepoEntry.type` in `catalog.yaml`.
+
+### 14.3 Updated `ServiceNode`
+
+Remove the `url: str` property (previously stored the first codebase repo URL). Replace with a `repos` relationship traversal. The `ServiceNode.url` field was only ever used as a display hint; it is no longer needed as a stored property.
+
+```python
+@node("Service")
+class ServiceNode:
+    id: int | None = None
+    name: str = indexed()
+    language: str
+    team: str = ""
+    tier: str = "standard"
+    healthcheck: str | None = None
+    files: List[ModuleNode] = relationship("HAS_FILE", direction="OUTGOING")
+    # url removed — now traversed via USES_REPO edges
+```
+
+### 14.4 Updated Ingestion (`app/catalog/loader.py`)
+
+For each entry in `catalog.all_repos`:
+1. `MERGE (r:Repo {url: $url}) ON CREATE SET r.name = $name, r.type = $type, r.state = $state`
+2. `MERGE (s)-[e:USES_REPO]->(r) SET e.type = $type, e.source = 'declared', e.confidence = 1.0, e.timestamp = $ts`
+
+The `MERGE` on `url` ensures idempotency: re-ingesting the same repo URL does not create duplicates.
+
+### 14.5 Cross-Project Queries Enabled
+
+Once `RepoNode` exists, these queries become trivial:
+
+**Which projects use this repo?**
+```cypher
+MATCH (s:Service)-[:USES_REPO]->(r:Repo {url: $url})
+RETURN s.name, s.team
+```
+
+**Blast radius of a repo change:**
+```cypher
+MATCH (r:Repo {url: $url})<-[:USES_REPO]-(s:Service)
+RETURN s.name, s.tier, s.team
+```
+
+**Shared repos across projects:**
+```cypher
+MATCH (s1:Service)-[:USES_REPO]->(r:Repo)<-[:USES_REPO]-(s2:Service)
+WHERE s1.name <> s2.name
+RETURN r.url, collect(s1.name) AS projects
+```
+
+### 14.6 UI Changes
+
+- **Overview tab → Repositories card**: show each `RepoNode` with its URL, type badge, and a "used by N projects" count (fetched from graph)
+- **Graph views — new `repos` preset**: shows `(Service)-[:USES_REPO]->(Repo)` for the current project, plus any other `Service` nodes that share a `RepoNode`
+- **Repo node clickable in graph**: clicking a `RepoNode` in any graph view shows its shared-project list in the NodeInspector
+
+### 14.7 File Changes
+
+#### Backend
+```
+app/models/repo_node.py              # new — RepoNode ORM model
+app/models/__init__.py               # register RepoNode in schema
+app/catalog/loader.py                # MERGE RepoNode + USES_REPO edge per repo entry
+app/repository/projects.py          # update _get_repos to traverse USES_REPO edges
+app/repository/graph_views.py       # add "repos" view query
+```
+
+#### Frontend
+```
+frontend/src/api/types.ts            # add RepoNode type with used_by_count
+frontend/src/components/OverviewTab.tsx  # repos card shows shared-project count
+frontend/src/components/GraphTab.tsx     # add "Repos" to view preset buttons
+```
+
+### 14.8 Migration
+
+Existing `ServiceNode` records have a `url` property from prior ingestion. Running `unifier ingest` again:
+1. Creates `RepoNode` nodes from the `catalog.yaml` repos list
+2. Creates `USES_REPO` edges
+3. The old `url` property stays on existing nodes (harmless) until the schema is cleaned up
+
+No manual migration step needed — re-ingest is sufficient.
+
+### 14.9 Testing
+
+#### Backend (pytest)
+- `tests/models/test_repo_node.py` — model validates correctly; indexed on url
+- `tests/catalog/test_loader.py` — ingest creates `RepoNode`; second ingest same URL does not duplicate; two projects sharing a URL produce one `RepoNode` with two `USES_REPO` edges
+- `tests/repository/test_projects.py` — `_get_repos` returns repo list from `USES_REPO` traversal
+
+#### Frontend (Vitest)
+- Overview repos card renders `used_by_count`
+- Graph "Repos" view fetches correct endpoint
+
+---
+
 ## Explicitly Deferred (not in MVP)
 
 - NL-to-Cypher / chat interface
@@ -660,6 +959,149 @@ frontend/src/
 - SBOM generation
 - License compliance scanning
 - Reachability analysis for vulns (post-MVP — uses call graph + runtime to filter CVEs by actual reachability)
+
+---
+
+## Phase 15 — Edge Direction Audit: Remove Dead `DEFINED_IN`, Fix Stats Query
+
+### Background
+
+During live testing of Phase 13 Cypher queries (see previous session), every code view returned empty results despite the graph containing Class and Function nodes. Root-cause analysis revealed two related problems:
+
+1. **Dead edge type**: `DEFINED_IN` exists in `app/models/edges/defined_in.py` and `EdgeType.DEFINED_IN = "defined_in"` in `app/models/edges/base.py`, but **no ingester ever writes this edge**. The code ingester (`app/ingestion/code/indexer.py`) writes only outward edges from Module:
+
+   ```python
+   # app/models/module_node.py  ← confirms direction
+   classes: List[ClassNode] = relationship("DEFINES_CLASS", direction="OUTGOING")
+   functions: List[FunctionNode] = relationship("DEFINES_FUNCTION", direction="OUTGOING")
+   ```
+
+2. **Wrong query in `projects.py`**: `_get_stats()` uses `<-[:DEFINED_IN]-(f:Function)` which matches an edge that is never in the graph, so `function_count` and `module_count` always return 0.
+
+The Phase 13 spec was written before the ingester code was read and repeats the same mistake in the `classes` and `functions` view Cypher examples.
+
+### Actual Graph Path from Service to Code Nodes
+
+```
+Service -[HAS_FILE]→ Module -[DEFINES_CLASS]→    Class    -[HAS_FUNCTION]→ Function  (methods)
+Service -[HAS_FILE]→ Module -[DEFINES_FUNCTION]→ Function                             (standalone)
+```
+
+- depth 1: Module
+- depth 2: Class, standalone Function
+- depth 3: Function methods (via Class → HAS_FUNCTION)
+
+This means the standard `get_dependencies()` traversal already returns Class and Function nodes at depth 3 without any special query — the graph structure is already correct.
+
+---
+
+### Objective
+
+Remove the `DEFINED_IN` dead code, fix the stats query, and correct the Phase 13 spec so it matches the actual graph schema.
+
+---
+
+### 15.1 Remove Dead `DEFINED_IN` Edge
+
+#### Files to change
+
+**`app/models/edges/base.py`** — delete the `DEFINED_IN` enum member:
+```python
+# remove this line:
+DEFINED_IN = "defined_in"
+```
+
+**`app/models/edges/defined_in.py`** — delete the file entirely.
+
+**`app/models/edges/__init__.py`** — remove any `DefinedIn` import and re-export.
+
+#### Acceptance criteria
+- `grep -r "DEFINED_IN\|defined_in\|DefinedIn" app/` returns nothing (except comments or this spec).
+- All existing tests still pass.
+
+---
+
+### 15.2 Fix `_get_stats()` in `app/repository/projects.py`
+
+**Before (broken):**
+```cypher
+MATCH (s:Service {name: $name})-[:HAS_FILE]->(m:Module)<-[:DEFINED_IN]-(f:Function)
+RETURN count(DISTINCT f), count(DISTINCT m)
+```
+
+**After (correct):**
+```cypher
+MATCH (s:Service {name: $name})-[:HAS_FILE]->(m:Module)-[:DEFINES_FUNCTION]->(f:Function)
+RETURN count(DISTINCT f), count(DISTINCT m)
+```
+
+This counts only standalone (module-level) functions. A separate optional query can count class methods if needed in future, but keep it simple for now — omit method count from MVP stats.
+
+#### Acceptance criteria
+- After re-ingesting the unifier repo, `stats.function_count` and `stats.module_count` are non-zero.
+- `GET /api/v1/projects/unifier` returns `stats.module_count > 0`.
+
+---
+
+### 15.3 Fix Phase 13 Spec Cypher Examples
+
+The Phase 13 spec contains two wrong Cypher queries that must be corrected here for implementation reference. The spec text itself is updated inline.
+
+**classes view — before:**
+```cypher
+MATCH (s:Service {name: $name})-[:HAS_FILE]->(m:Module)<-[:DEFINED_IN]-(c:Class)
+OPTIONAL MATCH (c)-[e:CONTAINS]->(f:Function)
+RETURN c, m, e, f
+```
+
+**classes view — after:**
+```cypher
+MATCH (s:Service {name: $name})-[:HAS_FILE]->(m:Module)-[:DEFINES_CLASS]->(c:Class)
+OPTIONAL MATCH (c)-[e:HAS_FUNCTION]->(f:Function)
+RETURN c, m, e, f
+```
+
+**functions view — before:**
+```cypher
+MATCH (s:Service {name: $name})-[:HAS_FILE]->(m:Module)<-[:DEFINED_IN]-(f:Function)
+OPTIONAL MATCH (f)-[e:CALLS]->(g:Function)
+RETURN f, m, e, g
+LIMIT 200
+```
+
+**functions view — after:**
+```cypher
+MATCH (s:Service {name: $name})-[:HAS_FILE]->(m:Module)-[:DEFINES_FUNCTION]->(f:Function)
+OPTIONAL MATCH (f)-[e:CALLS]->(g:Function)
+RETURN f, m, e, g
+LIMIT 200
+```
+
+Note: `CONTAINS` does not exist in the schema — the edge from Class to its methods is `HAS_FUNCTION`.
+
+---
+
+### 15.4 File Changes
+
+```
+app/models/edges/base.py           remove DEFINED_IN from EdgeType enum
+app/models/edges/defined_in.py     delete file
+app/models/edges/__init__.py       remove DefinedIn import/export
+app/repository/projects.py        fix _get_stats() Cypher (line ~122)
+SPEC.md (Phase 13 section)         correct classes + functions Cypher examples
+```
+
+---
+
+### 15.5 Testing
+
+**`tests/repository/test_projects.py`** — add two tests to `TestGetStats`:
+- `test_function_count_uses_defines_function`: assert `DEFINES_FUNCTION` appears in the Cypher string passed to `graph.query` (not `DEFINED_IN`)
+- `test_module_count_non_zero_when_modules_present`: mock query to return `(5, 3)`, assert `stats.function_count == 5` and `stats.module_count == 3`
+
+No frontend changes required — the stats surface in `OverviewTab` already reads `stats.function_count` and `stats.module_count` from the API response.
+
+---
 
 ---
 

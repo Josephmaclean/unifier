@@ -12,7 +12,6 @@ class EdgeType(StrEnum):
     CALLS = "calls"
     IMPORTS = "imports"
     CONTAINS = "contains"
-    DEFINED_IN = "defined_in"
     DEPENDS_ON = "depends_on"
     QUERIES = "queries"
     USES = "uses"
