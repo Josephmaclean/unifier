@@ -15,19 +15,53 @@ const NODE_TYPES = [
 ];
 
 interface Props {
-  onQuery: (
-    mode: QueryMode,
-    nodeType: string,
-    identifier: string,
-    depth: number,
-  ) => void;
+  initialMode?: QueryMode;
+  initialNodeType?: string;
+  initialIdentifier?: string;
+  initialDepth?: number;
+  onQuery: (mode: QueryMode, nodeType: string, identifier: string, depth: number) => void;
 }
 
-export function QueryBar({ onQuery }: Props) {
-  const [mode, setMode] = useState<QueryMode>("blast-radius");
-  const [nodeType, setNodeType] = useState("Service");
-  const [identifier, setIdentifier] = useState("");
-  const [depth, setDepth] = useState(3);
+const BTN_ACTIVE: React.CSSProperties = {
+  background: "var(--accent)",
+  color: "var(--bg)",
+  padding: "5px 12px",
+  border: "none",
+  fontSize: 13,
+  fontWeight: 600,
+  cursor: "pointer",
+};
+
+const BTN_INACTIVE: React.CSSProperties = {
+  background: "transparent",
+  color: "var(--muted)",
+  padding: "5px 12px",
+  border: "none",
+  fontSize: 13,
+  cursor: "pointer",
+};
+
+const INPUT: React.CSSProperties = {
+  background: "var(--surface)",
+  border: "1px solid var(--border)",
+  color: "var(--text)",
+  borderRadius: 6,
+  padding: "5px 10px",
+  fontSize: 13,
+  outline: "none",
+};
+
+export function QueryBar({
+  initialMode = "blast-radius",
+  initialNodeType = "Service",
+  initialIdentifier = "",
+  initialDepth = 3,
+  onQuery,
+}: Props) {
+  const [mode, setMode] = useState<QueryMode>(initialMode);
+  const [nodeType, setNodeType] = useState(initialNodeType);
+  const [identifier, setIdentifier] = useState(initialIdentifier);
+  const [depth, setDepth] = useState(initialDepth);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -36,22 +70,22 @@ export function QueryBar({ onQuery }: Props) {
   }
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="flex items-center gap-3 px-4 py-3 bg-slate-900 border-b border-slate-700 flex-shrink-0"
-    >
+    <form onSubmit={handleSubmit} style={{ display: "flex", alignItems: "center", gap: 10 }}>
       {/* Mode toggle */}
-      <div className="flex rounded-md overflow-hidden border border-slate-600 text-sm">
+      <div
+        style={{
+          display: "flex",
+          border: "1px solid var(--border)",
+          borderRadius: 6,
+          overflow: "hidden",
+        }}
+      >
         {(["blast-radius", "dependencies"] as QueryMode[]).map((m) => (
           <button
             key={m}
             type="button"
             onClick={() => setMode(m)}
-            className={`px-3 py-1.5 transition-colors ${
-              mode === m
-                ? "bg-violet-600 text-white"
-                : "text-slate-400 hover:text-white"
-            }`}
+            style={mode === m ? BTN_ACTIVE : BTN_INACTIVE}
           >
             {m === "blast-radius" ? "Blast Radius" : "Dependencies"}
           </button>
@@ -62,7 +96,7 @@ export function QueryBar({ onQuery }: Props) {
       <select
         value={nodeType}
         onChange={(e) => setNodeType(e.target.value)}
-        className="bg-slate-800 border border-slate-600 text-slate-200 text-sm rounded px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-violet-500"
+        style={INPUT}
       >
         {NODE_TYPES.map((t) => (
           <option key={t}>{t}</option>
@@ -74,27 +108,36 @@ export function QueryBar({ onQuery }: Props) {
         type="text"
         value={identifier}
         onChange={(e) => setIdentifier(e.target.value)}
-        placeholder="identifier (e.g. payments-svc)"
-        className="flex-1 bg-slate-800 border border-slate-600 text-slate-200 text-sm rounded px-3 py-1.5 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-violet-500"
+        placeholder="identifier (e.g. unifier)"
+        style={{ ...INPUT, flex: 1 }}
       />
 
       {/* Depth */}
-      <div className="flex items-center gap-2 text-sm text-slate-400">
-        <span>depth</span>
+      <label style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--muted)", fontSize: 13 }}>
+        depth
         <input
           type="number"
           min={1}
           max={6}
           value={depth}
           onChange={(e) => setDepth(Number(e.target.value))}
-          className="w-14 bg-slate-800 border border-slate-600 text-slate-200 rounded px-2 py-1.5 text-center focus:outline-none focus:ring-1 focus:ring-violet-500"
+          style={{ ...INPUT, width: 52, textAlign: "center" }}
         />
-      </div>
+      </label>
 
       <button
         type="submit"
-        className="px-4 py-1.5 bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium rounded transition-colors disabled:opacity-50"
         disabled={!identifier.trim()}
+        style={{
+          background: "var(--accent)",
+          color: "var(--bg)",
+          border: "none",
+          borderRadius: 6,
+          padding: "5px 16px",
+          fontSize: 13,
+          fontWeight: 600,
+          opacity: identifier.trim() ? 1 : 0.4,
+        }}
       >
         Query
       </button>

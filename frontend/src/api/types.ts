@@ -25,3 +25,52 @@ export interface TraversalResult {
 export interface HealthStatus {
   status: string;
 }
+
+export interface RepoInfo {
+  type: string;
+  url: string;
+  state: string | null;
+}
+
+export interface ResourceInfo {
+  type: string;
+  identifier: string;
+}
+
+export interface ProjectStats {
+  library_count: number;
+  direct_count: number;
+  transitive_count: number;
+  vuln_count: number;
+  function_count: number;
+  module_count: number;
+}
+
+export interface ProjectSummary {
+  name: string;
+  team: string;
+  tier: string;
+  health: "healthy" | "degraded" | "unknown";
+  healthcheck_url: string | null;
+  repo_count: number;
+  library_count: number;
+  vuln_count: number;
+}
+
+export interface ProjectDetail {
+  name: string;
+  team: string;
+  tier: string;
+  language: string;
+  healthcheck_url: string | null;
+  repositories: RepoInfo[];
+  resources: ResourceInfo[];
+  stats: ProjectStats;
+  last_ingested: string;
+}
+
+export interface ProjectHealthStatus {
+  url: string;
+  status: "healthy" | "degraded" | "unknown";
+  status_code: number | null;
+}

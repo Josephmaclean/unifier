@@ -11,5 +11,7 @@ class ServiceNode:
     url: str = indexed()
     name: str = indexed()
     language: str
+    team: str = ""
+    tier: str = "standard"
     healthcheck: str | None = None
     files: List[ModuleNode] = relationship("HAS_FILE", direction="OUTGOING")

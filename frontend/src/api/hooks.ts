@@ -1,5 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import type { HealthStatus, TraversalResult } from "./types";
+import type {
+  HealthStatus,
+  ProjectDetail,
+  ProjectHealthStatus,
+  ProjectSummary,
+  TraversalResult,
+} from "./types";
 
 async function fetchJson<T>(url: string): Promise<T> {
   const res = await fetch(url);
@@ -41,6 +47,34 @@ export function useStatus() {
   return useQuery<HealthStatus>({
     queryKey: ["status"],
     queryFn: () => fetchJson<HealthStatus>("/api/v1/system/health"),
+    refetchInterval: 30_000,
+  });
+}
+
+export function useProjects() {
+  return useQuery<ProjectSummary[]>({
+    queryKey: ["projects"],
+    queryFn: () => fetchJson<ProjectSummary[]>("/api/v1/projects"),
+    refetchInterval: 30_000,
+  });
+}
+
+export function useProject(name: string) {
+  return useQuery<ProjectDetail>({
+    queryKey: ["project", name],
+    queryFn: () => fetchJson<ProjectDetail>(`/api/v1/projects/${encodeURIComponent(name)}`),
+    enabled: Boolean(name),
+  });
+}
+
+export function useProjectHealth(name: string) {
+  return useQuery<ProjectHealthStatus[]>({
+    queryKey: ["project-health", name],
+    queryFn: () =>
+      fetchJson<ProjectHealthStatus[]>(
+        `/api/v1/projects/${encodeURIComponent(name)}/health`,
+      ),
+    enabled: Boolean(name),
     refetchInterval: 30_000,
   });
 }

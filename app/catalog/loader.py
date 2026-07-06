@@ -40,9 +40,11 @@ def ingest_catalog(
 
     # Upsert service
     service = ServiceNode(  # type: ignore[call-arg]
-        url=catalog.repository.codebase.url,
+        url=catalog.codebase_url,
         name=catalog.name,
         language=catalog.language,
+        team=catalog.team,
+        tier=catalog.tier,
         healthcheck=str(catalog.healthcheck.endpoint) if catalog.healthcheck else None,
     )
     existing_services: list[ServiceNode] = service_repo.find_by_name(catalog.name)

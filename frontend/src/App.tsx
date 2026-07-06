@@ -1,89 +1,67 @@
-import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { QueryBar } from "./components/QueryBar";
-import { GraphCanvas } from "./components/GraphCanvas";
-import { NodeInspector } from "./components/NodeInspector";
-import { useBlastRadius, useDependencies, useStatus } from "./api/hooks";
-import type { QueryMode, TraversalNode } from "./api/types";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { Sidebar } from "./components/Sidebar";
+import { ProjectDetail } from "./components/ProjectDetail";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 30_000 } },
 });
 
-interface QueryParams {
-  mode: QueryMode;
-  nodeType: string;
-  identifier: string;
-  depth: number;
+function ProjectsIndex() {
+  return (
+    <div
+      style={{
+        flex: 1,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        flexDirection: "column",
+        gap: 12,
+        color: "var(--muted)",
+      }}
+    >
+      <span style={{ fontSize: 32 }}>◆</span>
+      <p style={{ margin: 0, fontSize: 14 }}>Select a project from the sidebar.</p>
+      <p style={{ margin: 0, fontSize: 12 }}>
+        No projects? Run{" "}
+        <code
+          style={{
+            background: "var(--surface)",
+            border: "1px solid var(--border)",
+            borderRadius: 4,
+            padding: "2px 6px",
+            fontFamily: "monospace",
+          }}
+        >
+          uv run python -m cli.main ingest --repo .
+        </code>
+      </p>
+    </div>
+  );
 }
 
-function GraphApp() {
-  const [params, setParams] = useState<QueryParams | null>(null);
-  const [selected, setSelected] = useState<TraversalNode | null>(null);
-  const { data: health } = useStatus();
-
-  const blastRadius = useBlastRadius(
-    params?.mode === "blast-radius" ? (params.nodeType ?? "") : "",
-    params?.mode === "blast-radius" ? (params.identifier ?? "") : "",
-    params?.depth ?? 3,
-  );
-
-  const dependencies = useDependencies(
-    params?.mode === "dependencies" ? (params.nodeType ?? "") : "",
-    params?.mode === "dependencies" ? (params.identifier ?? "") : "",
-    params?.depth ?? 3,
-  );
-
-  const active = params?.mode === "blast-radius" ? blastRadius : dependencies;
-
-  function handleQuery(
-    mode: QueryMode,
-    nodeType: string,
-    identifier: string,
-    depth: number,
-  ) {
-    setSelected(null);
-    setParams({ mode, nodeType, identifier, depth });
-  }
-
+function Layout() {
   return (
-    <div className="flex flex-col h-full">
-      {/* Top bar */}
-      <header className="flex items-center justify-between px-4 py-2 bg-slate-950 border-b border-slate-800 flex-shrink-0">
-        <span className="text-slate-200 font-semibold tracking-tight">
-          Unifier
-        </span>
-        <span
-          className={`text-xs px-2 py-0.5 rounded-full ${
-            health?.status === "ok"
-              ? "bg-emerald-900 text-emerald-400"
-              : "bg-slate-800 text-slate-500"
-          }`}
-        >
-          {health?.status ?? "connecting…"}
-        </span>
-      </header>
-
-      <QueryBar onQuery={handleQuery} />
-
-      {/* Main content */}
-      <div className="flex flex-1 overflow-hidden">
-        <GraphCanvas
-          result={active.data}
-          isLoading={active.isLoading}
-          error={active.error}
-          onNodeSelect={setSelected}
-        />
-        <NodeInspector node={selected} />
-      </div>
-    </div>
+    <>
+      <Sidebar />
+      <main style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+        <Routes>
+          <Route path="/" element={<Navigate to="/projects" replace />} />
+          <Route path="/projects" element={<ProjectsIndex />} />
+          <Route path="/projects/:name" element={<ProjectDetail />} />
+          <Route path="/projects/:name/graph" element={<ProjectDetail />} />
+        </Routes>
+      </main>
+    </>
   );
 }
 
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <GraphApp />
+      <BrowserRouter>
+        <Layout />
+      </BrowserRouter>
     </QueryClientProvider>
   );
 }

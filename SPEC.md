@@ -391,6 +391,262 @@ class ServiceEdge:
 
 ---
 
+---
+
+## Phase 12 — UI Redesign + Multi-Repo Project Model
+
+### Objective
+
+Replace the current single-canvas query UI with a project-centric dashboard. A **project** is the top-level unit: it owns multiple repos of different types, declares resources, and groups all graph data under one name. The UI provides a fixed sidenav listing all projects; selecting one reveals an overview (repos, health, dependencies, vulns) and a graph tab for visual exploration.
+
+---
+
+### 12.1 Data Model: Multi-Repo Project
+
+#### catalog.yaml schema (breaking change)
+
+Replace the single `repository` block with a `repositories` list. Each entry has a `type` and a `url`; infrastructure repos may also declare a `state` path (local tfstate file or S3 URI).
+
+```yaml
+name: "unifier"
+team: "platform-eng"
+tier: "critical"
+language: "python"
+
+healthcheck:
+  endpoint: "http://localhost:8001/api/v1/system/health"
+
+repositories:
+  - type: backend
+    url: https://github.com/org/unifier
+  - type: frontend
+    url: https://github.com/org/unifier-ui
+  - type: infrastructure
+    url: https://github.com/org/unifier-tf
+    state: ./terraform/terraform.tfstate   # optional: local path or s3://...
+
+resources:
+  - type: postgres
+    identifier: "unifier-primary"
+    owns: ["users", "sessions"]
+  - type: s3
+    identifier: "unifier-uploads"
+
+identifiers:
+  tags:
+    env: "local"
+```
+
+**Allowed `type` values:** `backend`, `frontend`, `infrastructure`, `data-pipeline`, `mobile`, `library`
+
+**Behaviour:**
+- `catalog.yaml` is loaded and validated the same way; `repositories` replaces `repository`
+- The ingestion router picks which ingesters to run based on type (backend → code graph, infrastructure → terraform, etc.)
+- The `ServiceNode` in FalkorDB gains a `repos` property (JSON-serialised list) for display
+- Backward-compatible: if the old `repository` key is present, treat the codebase URL as a single `backend` repo and the infrastructure URL as a single `infrastructure` repo
+
+#### Pydantic schema (`app/catalog/schema.py`)
+
+```python
+class RepoEntry(BaseModel):
+    type: Literal["backend", "frontend", "infrastructure", "data-pipeline", "mobile", "library"]
+    url: str
+    state: str | None = None   # tfstate path/URI — only meaningful for infrastructure repos
+
+class RepositoryConfig(BaseModel):
+    # New form
+    repositories: list[RepoEntry] | None = None
+    # Legacy form (kept for backward compat)
+    codebase: CodebaseRepo | None = None
+    infrastructure: InfrastructureRepo | None = None
+
+    @model_validator(mode="after")
+    def normalise(self) -> "RepositoryConfig": ...  # converts legacy → repositories list
+```
+
+---
+
+### 12.2 New API Endpoints
+
+All under `/api/v1/projects/`.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/projects` | List all projects (Service nodes). Returns name, team, tier, health status, repo count. |
+| `GET` | `/api/v1/projects/{name}` | Full project detail: repos, resources, dependency summary, vuln count, last-ingested timestamp. |
+| `GET` | `/api/v1/projects/{name}/health` | Live healthcheck ping for every healthcheck URL declared in the catalog. |
+| `GET` | `/api/v1/projects/{name}/graph` | Blast-radius or dependency graph scoped to this project (wraps existing traversal). |
+
+#### Response shape — `GET /api/v1/projects`
+```json
+[
+  {
+    "name": "unifier",
+    "team": "platform-eng",
+    "tier": "critical",
+    "repo_count": 2,
+    "health": "unknown",
+    "library_count": 112,
+    "vuln_count": 1
+  }
+]
+```
+
+#### Response shape — `GET /api/v1/projects/{name}`
+```json
+{
+  "name": "unifier",
+  "team": "platform-eng",
+  "tier": "critical",
+  "repositories": [
+    { "type": "backend", "url": "https://github.com/org/unifier", "state": null }
+  ],
+  "resources": [
+    { "type": "postgres", "identifier": "unifier-primary" }
+  ],
+  "stats": {
+    "library_count": 112,
+    "direct_count": 30,
+    "transitive_count": 82,
+    "vuln_count": 1,
+    "function_count": 240,
+    "module_count": 18
+  },
+  "last_ingested": "2026-07-06T14:00:00+00:00"
+}
+```
+
+---
+
+### 12.3 Frontend Redesign
+
+#### Layout
+
+```
+┌──────────────────────────────────────────────────────────┐
+│ ◆ Unifier        [fixed 240px sidenav] │  main content   │
+│──────────────────────────────────────── │                 │
+│ PROJECTS                               │                 │
+│  ● unifier          (healthy)          │                 │
+│  ○ payments-svc     (unknown)          │                 │
+│  ○ data-pipeline    (unknown)          │                 │
+│                                        │                 │
+│                                        │                 │
+└────────────────────────────────────────┴─────────────────┘
+```
+
+#### Color tokens (Tailwind CSS custom vars in `index.css`)
+
+```css
+:root {
+  --bg:       #0a0a0a;
+  --surface:  #111111;
+  --border:   #222222;
+  --text:     #ffffff;
+  --muted:    #666666;
+  --accent:   #ffffff;
+  --healthy:  #22c55e;
+  --warn:     #f59e0b;
+  --error:    #ef4444;
+}
+```
+
+Tailwind classes map directly to these tokens; no inline styles.
+
+#### Routes (React Router v6)
+
+| Path | Component | Description |
+|------|-----------|-------------|
+| `/` | Redirect → `/projects` | |
+| `/projects` | `ProjectsIndex` | Empty state prompt or redirect to first project |
+| `/projects/:name` | `ProjectDetail` | Overview tab (default) |
+| `/projects/:name/graph` | `ProjectDetail` (graph tab active) | React Flow canvas scoped to project |
+
+#### Component tree
+
+```
+App
+├── Sidebar                      # fixed 240px, project list
+│   ├── AppLogo
+│   ├── ProjectList              # fetches GET /api/v1/projects
+│   │   └── ProjectItem          # name + health dot
+│   └── (future: Settings link)
+└── <Outlet>
+    ├── ProjectsIndex            # shown at /projects if no project selected
+    └── ProjectDetail            # shown at /projects/:name
+        ├── ProjectHeader        # name, team, tier badge
+        ├── TabBar               # Overview | Graph
+        ├── OverviewTab
+        │   ├── HealthCard       # live healthcheck status per endpoint
+        │   ├── RepoList         # repos with type badge + URL
+        │   ├── DependencySummary# library count, direct/transitive, vuln count
+        │   └── ResourceList     # declared resources
+        └── GraphTab
+            ├── QueryBar         # mode toggle (blast-radius/dependencies) + depth
+            └── GraphCanvas      # React Flow — existing component, scoped to project
+                └── NodeInspector# right panel on node click
+```
+
+#### Key behaviours
+
+- **Project list polling**: `useProjects()` — `useQuery` with `refetchInterval: 30_000`
+- **Health badge**: green dot = healthy, amber = degraded/timeout, gray = unknown (no healthcheck declared)
+- **Tab state**: preserved in the URL path (`/projects/:name` vs `/projects/:name/graph`); no URL search params
+- **GraphTab default query**: on mount, auto-runs blast-radius for the project's Service node at depth 3
+- **NodeInspector**: rendered inside GraphTab as a right panel (not a global panel)
+- **Empty state**: if no projects ingested yet, show instructions to run `unifier ingest`
+
+---
+
+### 12.4 File Changes
+
+#### Backend
+```
+app/catalog/schema.py          # add RepoEntry, update RepositoryConfig
+app/catalog/loader.py          # handle new repositories list + legacy compat
+app/api/v1/routes/projects.py  # new — GET /projects, GET /projects/{name}, /health, /graph
+app/api/v1/routes/__init__.py  # register projects router
+app/repository/projects.py     # new — graph queries for project list + detail stats
+```
+
+#### Frontend
+```
+frontend/src/
+├── App.tsx                    # add React Router, Sidebar layout
+├── components/
+│   ├── Sidebar.tsx            # new
+│   ├── ProjectList.tsx        # new
+│   ├── ProjectDetail.tsx      # new (replaces current App layout)
+│   ├── OverviewTab.tsx        # new
+│   ├── GraphTab.tsx           # new (wraps existing GraphCanvas + QueryBar)
+│   ├── HealthCard.tsx         # new
+│   ├── RepoList.tsx           # new
+│   ├── DependencySummary.tsx  # new
+│   ├── GraphCanvas.tsx        # existing — kept, QueryBar integrated into GraphTab
+│   ├── NodeInspector.tsx      # existing — kept
+│   └── QueryBar.tsx           # existing — kept
+├── api/
+│   ├── hooks.ts               # add useProjects, useProject, useProjectHealth
+│   └── types.ts               # add ProjectSummary, ProjectDetail types
+└── index.css                  # update color tokens
+```
+
+---
+
+### 12.5 Testing
+
+#### Backend (pytest)
+- `tests/api/v1/routes/test_projects.py` — list endpoint returns array; detail returns stats; health endpoint returns status per URL
+- `tests/repository/test_projects.py` — graph queries return correct counts
+- `tests/catalog/test_schema.py` — new `repositories` list validates; legacy `repository` converts correctly
+
+#### Frontend (Vitest)
+- `src/test/hooks.test.ts` — `useProjects`, `useProject`, `useProjectHealth` hooks
+- `src/test/Sidebar.test.tsx` — renders project list; highlights active project
+- `src/test/ProjectDetail.test.tsx` — tab switching; overview data renders
+
+---
+
 ## Explicitly Deferred (not in MVP)
 
 - NL-to-Cypher / chat interface

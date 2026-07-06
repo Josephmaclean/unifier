@@ -4,10 +4,10 @@ tier: "critical"
 language: "python"
 
 healthcheck:
-  endpoint: "http://localhost:8000/api/v1/system/health"
+  endpoint: "http://localhost:8001/api/v1/system/health"
 
-repository:
-  codebase:
+repositories:
+  - type: backend
     url: https://github.com/maclean/unifier
 
 identifiers:

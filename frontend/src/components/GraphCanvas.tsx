@@ -14,19 +14,18 @@ import {
 import "@xyflow/react/dist/style.css";
 import type { TraversalResult, TraversalNode } from "../api/types";
 
-// Node type → color mapping
 const NODE_COLOR: Record<string, string> = {
-  Service: "#7c3aed",
-  Function: "#0891b2",
-  Class: "#0284c7",
-  Module: "#0369a1",
-  Library: "#059669",
-  Resource: "#d97706",
-  Table: "#b45309",
-  Column: "#92400e",
-  TerraformRes: "#9f1239",
-  Vulnerability: "#dc2626",
-  Unknown: "#475569",
+  Service: "#ffffff",
+  Function: "#aaaaaa",
+  Class: "#888888",
+  Module: "#666666",
+  Library: "#cccccc",
+  Resource: "#999999",
+  Table: "#bbbbbb",
+  Column: "#777777",
+  TerraformRes: "#555555",
+  Vulnerability: "var(--error)",
+  Unknown: "#444444",
 };
 
 function nodeColor(type: string) {
@@ -41,22 +40,20 @@ function buildGraph(
   const edges: Edge[] = [];
   const seen = new Set<string>();
 
-  // Root query node
   nodes.push({
     id: queryNodeId,
-    data: {
-      label: `${result.query_node.type}\n${result.query_node.identifier}`,
-    },
+    data: { label: `${result.query_node.type}\n${result.query_node.identifier}` },
     position: { x: 0, y: 0 },
     style: {
       background: nodeColor(result.query_node.type),
-      color: "#fff",
-      border: "2px solid rgba(255,255,255,0.3)",
+      color: "#000",
+      border: "2px solid var(--border)",
       borderRadius: 8,
       padding: "8px 12px",
       fontSize: 11,
       whiteSpace: "pre-line",
       minWidth: 100,
+      fontWeight: 700,
     },
   });
   seen.add(queryNodeId);
@@ -76,8 +73,8 @@ function buildGraph(
         },
         style: {
           background: nodeColor(n.node_type),
-          color: "#fff",
-          border: "1px solid rgba(255,255,255,0.15)",
+          color: "#000",
+          border: "1px solid var(--border)",
           borderRadius: 8,
           padding: "6px 10px",
           fontSize: 11,
@@ -88,21 +85,20 @@ function buildGraph(
       seen.add(nid);
     }
 
-    // Draw one edge per path step (connect root → leaf for simplicity)
     if (n.path.length > 0) {
       const lastEdge = n.path[n.path.length - 1];
-      const strokeWidth = Math.max(1, Math.round(lastEdge.confidence * 4));
+      const strokeWidth = Math.max(1, Math.round(lastEdge.confidence * 3));
       edges.push({
         id: `e-${queryNodeId}-${nid}`,
         source: queryNodeId,
         target: nid,
         label: lastEdge.edge_type,
         style: {
-          stroke: `rgba(139, 92, 246, ${0.3 + lastEdge.confidence * 0.7})`,
+          stroke: `rgba(255,255,255,${0.15 + lastEdge.confidence * 0.5})`,
           strokeWidth,
         },
-        labelStyle: { fill: "#94a3b8", fontSize: 9 },
-        labelBgStyle: { fill: "#1e293b" },
+        labelStyle: { fill: "var(--muted)", fontSize: 9 },
+        labelBgStyle: { fill: "var(--surface)" },
       });
     }
   });
@@ -113,11 +109,11 @@ function buildGraph(
 interface Props {
   result: TraversalResult | undefined;
   isLoading: boolean;
-  error: Error | null;
+  isError: boolean;
   onNodeSelect: (node: TraversalNode | null) => void;
 }
 
-export function GraphCanvas({ result, isLoading, error, onNodeSelect }: Props) {
+export function GraphCanvas({ result, isLoading, isError, onNodeSelect }: Props) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
@@ -143,30 +139,30 @@ export function GraphCanvas({ result, isLoading, error, onNodeSelect }: Props) {
 
   if (isLoading) {
     return (
-      <div className="flex-1 flex items-center justify-center text-slate-500 text-sm">
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", flex: 1, color: "var(--muted)", fontSize: 13 }}>
         Querying graph…
       </div>
     );
   }
 
-  if (error) {
+  if (isError) {
     return (
-      <div className="flex-1 flex items-center justify-center text-red-400 text-sm">
-        {error.message}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", flex: 1, color: "var(--error)", fontSize: 13 }}>
+        Failed to fetch graph.
       </div>
     );
   }
 
   if (!result) {
     return (
-      <div className="flex-1 flex items-center justify-center text-slate-600 text-sm select-none">
-        Enter a node type and identifier above to explore the graph.
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", flex: 1, color: "var(--muted)", fontSize: 13 }}>
+        Submit a query above to explore the graph.
       </div>
     );
   }
 
   return (
-    <div className="flex-1 relative">
+    <div style={{ position: "relative", flex: 1, height: "100%" }}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -177,7 +173,7 @@ export function GraphCanvas({ result, isLoading, error, onNodeSelect }: Props) {
         colorMode="dark"
         minZoom={0.1}
       >
-        <Background variant={BackgroundVariant.Dots} gap={24} color="#334155" />
+        <Background variant={BackgroundVariant.Dots} gap={24} color="#222" />
         <Controls />
         <MiniMap
           nodeColor={(n) => {
@@ -185,14 +181,24 @@ export function GraphCanvas({ result, isLoading, error, onNodeSelect }: Props) {
             const type = label.split("\n")[0] ?? "Unknown";
             return nodeColor(type);
           }}
-          style={{ background: "#1e293b" }}
+          style={{ background: "var(--surface)" }}
         />
       </ReactFlow>
-      <div className="absolute top-2 right-2 text-xs text-slate-500 bg-slate-900/80 rounded px-2 py-1">
-        {result.total_nodes_traversed} node
-        {result.total_nodes_traversed !== 1 ? "s" : ""}
+      <div
+        style={{
+          position: "absolute",
+          top: 10,
+          right: 10,
+          fontSize: 11,
+          color: "var(--muted)",
+          background: "rgba(0,0,0,0.7)",
+          borderRadius: 4,
+          padding: "3px 8px",
+        }}
+      >
+        {result.total_nodes_traversed} node{result.total_nodes_traversed !== 1 ? "s" : ""}
         {result.edges_below_threshold > 0 &&
-          ` · ${result.edges_below_threshold} low-confidence edge${result.edges_below_threshold !== 1 ? "s" : ""} hidden`}
+          ` · ${result.edges_below_threshold} low-conf hidden`}
       </div>
     </div>
   );

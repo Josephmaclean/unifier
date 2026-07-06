@@ -1,94 +1,101 @@
 import type { TraversalNode } from "../api/types";
 
-const CONFIDENCE_COLOR: Record<string, string> = {
-  high: "text-emerald-400",
-  medium: "text-yellow-400",
-  low: "text-red-400",
-};
-
-function confidenceLabel(c: number) {
-  if (c >= 0.85) return "high";
-  if (c >= 0.5) return "medium";
-  return "low";
+function confidenceColor(c: number) {
+  if (c >= 0.85) return "var(--healthy)";
+  if (c >= 0.5) return "var(--warn)";
+  return "var(--error)";
 }
 
 interface Props {
   node: TraversalNode | null;
 }
 
+const PANEL: React.CSSProperties = {
+  width: 272,
+  minWidth: 272,
+  borderLeft: "1px solid var(--border)",
+  background: "var(--surface)",
+  overflowY: "auto",
+  fontSize: 12,
+};
+
+const SECTION_LABEL: React.CSSProperties = {
+  fontSize: 10,
+  fontWeight: 600,
+  letterSpacing: 0.8,
+  textTransform: "uppercase",
+  color: "var(--muted)",
+  marginBottom: 10,
+};
+
 export function NodeInspector({ node }: Props) {
   if (!node) {
     return (
-      <div className="w-72 flex-shrink-0 border-l border-slate-700 bg-slate-900 p-4 text-slate-500 text-sm flex items-center justify-center">
+      <div
+        style={{
+          ...PANEL,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: "var(--muted)",
+        }}
+      >
         Select a node to inspect
       </div>
     );
   }
 
   return (
-    <div className="w-72 flex-shrink-0 border-l border-slate-700 bg-slate-900 overflow-y-auto">
+    <div style={PANEL}>
       {/* Header */}
-      <div className="px-4 py-3 border-b border-slate-700">
-        <div className="text-xs font-medium text-violet-400 uppercase tracking-wider">
+      <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)" }}>
+        <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: 0.8, textTransform: "uppercase", color: "var(--muted)" }}>
           {node.node_type}
         </div>
-        <div className="text-slate-100 font-semibold mt-0.5 break-all">
+        <div style={{ fontWeight: 700, fontSize: 14, marginTop: 3, wordBreak: "break-all" }}>
           {node.identifier}
         </div>
       </div>
 
       {/* Properties */}
       {Object.keys(node.properties).length > 0 && (
-        <section className="px-4 py-3 border-b border-slate-700">
-          <div className="text-xs text-slate-500 uppercase tracking-wider mb-2">
-            Properties
-          </div>
+        <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border)" }}>
+          <p style={{ ...SECTION_LABEL, margin: "0 0 10px" }}>Properties</p>
           {Object.entries(node.properties).map(([k, v]) => (
-            <div key={k} className="flex gap-2 text-xs mb-1">
-              <span className="text-slate-400 shrink-0 w-28 truncate">{k}</span>
-              <span className="text-slate-200 break-all">
-                {String(v ?? "—")}
+            <div key={k} style={{ display: "flex", gap: 8, marginBottom: 5 }}>
+              <span style={{ color: "var(--muted)", flexShrink: 0, width: 100, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {k}
               </span>
+              <span style={{ wordBreak: "break-all" }}>{String(v ?? "—")}</span>
             </div>
           ))}
-        </section>
+        </div>
       )}
 
-      {/* Path / edges */}
+      {/* Path edges */}
       {node.path.length > 0 && (
-        <section className="px-4 py-3">
-          <div className="text-xs text-slate-500 uppercase tracking-wider mb-2">
-            Path ({node.path.length} edge{node.path.length !== 1 ? "s" : ""})
-          </div>
-          {node.path.map((edge, i) => {
-            const label = confidenceLabel(edge.confidence);
-            return (
-              <div key={i} className="mb-3 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-slate-300">
-                    {edge.edge_type}
-                  </span>
-                  <span className={CONFIDENCE_COLOR[label]}>
-                    {(edge.confidence * 100).toFixed(0)}%
-                  </span>
-                </div>
-                <div className="text-slate-500 mt-0.5">
-                  source: {edge.source}
-                </div>
-                {edge.evidence && (
-                  <div className="text-slate-600 mt-0.5 italic">
-                    {edge.evidence}
-                  </div>
-                )}
-                {edge.timestamp && (
-                  <div className="text-slate-700 mt-0.5">
-                    {edge.timestamp.slice(0, 19)}
-                  </div>
-                )}
+        <div style={{ padding: "12px 16px" }}>
+          <p style={{ ...SECTION_LABEL, margin: "0 0 10px" }}>
+            Path · {node.path.length} edge{node.path.length !== 1 ? "s" : ""}
+          </p>
+          {node.path.map((edge, i) => (
+            <div key={i} style={{ marginBottom: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontFamily: "monospace", fontWeight: 600 }}>{edge.edge_type}</span>
+                <span style={{ color: confidenceColor(edge.confidence) }}>
+                  {(edge.confidence * 100).toFixed(0)}%
+                </span>
               </div>
-            );
-          })}
-        </section>
+              <div style={{ color: "var(--muted)", marginTop: 2 }}>source: {edge.source}</div>
+              {edge.evidence && (
+                <div style={{ color: "var(--muted)", marginTop: 2, fontStyle: "italic" }}>{edge.evidence}</div>
+              )}
+              {edge.timestamp && (
+                <div style={{ color: "var(--border)", marginTop: 2 }}>{edge.timestamp.slice(0, 19)}</div>
+              )}
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );
